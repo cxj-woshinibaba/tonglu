@@ -77,9 +77,19 @@
       el.textContent = ok ? '✓ 本机可直连 GitHub，点上面的按钮即可。' : '✗ 本机直连困难（运营商 DNS 常见），用后备通道即可。';
       el.style.color = ok ? '#1a7f37' : '#9a6700';
     }
-    fetch('https://github.com/robots.txt?_='+Date.now(), {mode:'no-cors', cache:'no-store'})
-      .then(function(){ show(true); }, function(){ show(false); });
-    setTimeout(function(){ show(false); }, 12000);
+    function probe(url){
+      return new Promise(function(res){
+        var c; try { c = new AbortController(); } catch(e){}
+        var t = setTimeout(function(){ if (c) c.abort(); res(false); }, 9000);
+        fetch(url, {mode:'no-cors', cache:'no-store', signal:c && c.signal})
+          .then(function(){ clearTimeout(t); res(true); },
+                function(){ clearTimeout(t); res(false); });
+      });
+    }
+    Promise.all([
+      probe('https://github.com/robots.txt?_='+Date.now()),
+      probe('https://api.github.com/?_='+Date.now())
+    ]).then(function(rs){ show(rs[0] || rs[1]); });
   })();
   function copy(id){
     navigator.clipboard.writeText(document.getElementById(id).textContent).then(function(){
