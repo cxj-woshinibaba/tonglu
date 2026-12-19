@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# ============================================================
+#  TongLu 通途 v1.1 (bash 版)  ——  国内直达 GitHub 等海外站点
+#  适用: macOS / Linux / Git Bash（Windows 用 tonglu.ps1）
+#  零依赖: 只需系统自带 bash + curl
+#  用法:  ./tonglu.sh [站点] [--mode auto|hosts|proxy|mirror|doctor|reset]
+#  站点:  github(默认) | hf | docker | npm | pypi | google
+#  示例:  ./tonglu.sh            # 打通并打开 GitHub
+#         ./tonglu.sh doctor     # 网络体检
+#         ./tonglu.sh hf         # HuggingFace 走 hf-mirror
+#         ./tonglu.sh clone owner/repo   # gh-proxy 加速克隆
+# ============================================================
+set -u
+TAG="# TongLu"
+HOSTS="/etc/hosts"
+GHPROXY="https://gh-proxy.com/"
+
+# Windows(Git Bash) 的 curl 需要跳过吊销检查
+CURL_EXTRA=""
+case "$(uname 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) CURL_EXTRA="--ssl-no-revoke";; esac
+
+# ---------- 站点表 ----------
+site_hosts() { case "$1" in
+  github) echo "github.com codeload.github.com objects.githubusercontent.com raw.githubusercontent.com api.github.com github.githubassets.com";;
+  hf)     echo "huggingface.co";;
+  docker) echo "registry-1.docker.io auth.docker.io index.docker.io";;
+  npm)    echo "registry.npmjs.org";;
+  pypi)   echo "pypi.org files.pythonhosted.org";;
+  google) echo "www.google.com google.com";;
+esac; }
+site_mirror() { case "$1" in
+  github) echo "$GHPROXY";; hf) echo "https://hf-mirror.com";;
+  npm)    echo "https://registry.npmmirror.com";;
+  pypi)   echo "https://pypi.tuna.tsinghua.edu.cn";;
+  *)      echo "";;
+esac; }
+site_url() { case "$1" in
+  github) echo "https://github.com";; hf) echo "https://huggingface.co";;
+  docker) echo "https://hub.docker.com";; npm) echo "https://www.npmjs.com";;
+  pypi)   echo "https://pypi.org";; google) echo "https://www.google.com";;
+esac; }
+site_desc() { case "$1" in
+  github) echo "GitHub 主站";; hf) echo "Hugging Face";; docker) echo "Docker Hub";;
+  npm) echo "npm";; pypi) echo "Python 包";; google) echo "Google";;
+esac; }
+is_site() { case "$1" in github|hf|docker|npm|pypi|google) return 0;; *) return 1;; esac; }
+is_mode() { case "$1" in auto|hosts|proxy|mirror|doctor|reset) return 0;; *) return 1;; esac; }
+
+# ---------- 工具函数 ----------
+https_ok() { # url -> 0=通
+  curl -s $CURL_EXTRA -o /dev/null -r 0-0 --connect-timeout 2 --max-time 5 "$1" >/dev/null 2>&1
+}
+resolve_dns() { # name -> stdout: 每行一个 IP（阿里 DoH，失败回退 doh.pub）
+  local name="$1" ep body
+  for ep in "https://dns.alidns.com/resolve?name=$name&type=1" \
+            "https://doh.pub/dns-query?name=$name&type=1"; do
+    body=$(curl -s $CURL_EXTRA -m 5 -H 'accept: application/dns-json' "$ep" 2>/dev/null)
+    local ips
+    ips=$(printf '%s' "$body" | sed 's/},{/}\n{/g' | grep '"type":1' \
+          | grep -oE '"data":"[0-9.]+"' | sed 's/.*"data":"\([0-9.]*\)".*/\1/')
+    if [ -n "$ips" ]; then printf '%s\n' "$ips"; return 0; fi
+  done
+  return 1
+}
+find_local_proxy() { # -> stdout: 端口号
+  local p
+  for p in 7897 7890 10808 10809 1080 8118 33210; do
+    (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null && { echo "$p"; return 0; }
+  done
+  return 1
+}
+can_write_hosts() { # root 或有免密 sudo
+  [ "$(id -u)" -eq 0 ] && return 0
+  command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && return 0
+  return 1
+}
+write_hosts_block() { # stdin: "ip host" 行；写 /etc/hosts（带 TongLu 标记段）
+  local tmp block
+  tmp=$(mktemp) || return 1
+  {
+    printf '\n%s TongLu begin %s\n' "$(date '+%Y-%m-%d %H:%M')" "$TAG"
+    cat
+    printf '%s TongLu end %s\n' "$TAG" "$TAG"
+  } > "$tmp"
+  if [ "$(id -u)" -eq 0 ]; then cat "$tmp" >> "$HOSTS"
+  elif command -v sudo >/dev/null 2>&1; then sudo sh -c "cat '$tmp' >> '$HOSTS'"
+  else rm -f "$tmp"; return 1; fi
+  rm -f "$tmp"; return 0
+}
+remove_hosts_block() {
+  [ -f "$HOSTS" ] || return 1
+  grep -q -F "$TAG" "$HOSTS" || return 1
+  local tmp; tmp=$(mktemp) || return 1
+  grep -v -F "$TAG" "$HOSTS" > "$tmp"
+  if [ "$(id -u)" -eq 0 ]; then mv "$tmp" "$HOSTS"
+  elif command -v sudo >/dev/null 2>&1; then sudo cp "$tmp" "$HOSTS" && rm -f "$tmp" && return 0
+  else rm -f "$tmp"; return 1; fi
+}
+flush_dns() { # 尽力而为
+  if [ "$(uname)" = "Darwin" ]; then
+    dscacheutil -flushcache 2>/dev/null
+    sudo killall -HUP mDNSResponder 2>/dev/null
+  fi
+  command -v resolvectl >/dev/null 2>&1 && resolvectl flush-caches 2>/dev/null
+  return 0
+}
+open_url() {
+  local url="$1"
+  if [ "$NO_OPEN" = "1" ]; then echo "URL: $url"; return 0; fi
+  if [ "$(uname)" = "Darwin" ] && command -v open >/dev/null 2>&1; then open "$url"
+  elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 &
+  else echo "URL: $url"; fi
+}
+json_str() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+# ---------- 参数解析 ----------
+SITE="github"; MODE="auto"; NO_OPEN=0; JSON=0
+POS=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --json|-Json)          JSON=1 ;;
+    --no-open|-NoOpen)     NO_OPEN=1 ;;
+    --mode|-Mode)          MODE="${2:-auto}"; shift ;;
+    --mode=*)              MODE="${1#*=}" ;;
+    *) POS="$POS${POS:+ }$1" ;;   # 位置参数拼接，支持 "dl <url>" / "clone <repo>"
+  esac
+  shift
+done
+# dl / clone / URL 识别
+DL_URL=""; CLONE_REPO=""
+case "$POS" in
+  dl\ *://*)       DL_URL="${POS#dl }" ;;
+  clone\ *)        CLONE_REPO="${POS#clone }"; CLONE_REPO="${CLONE_REPO#https://github.com/}" ;;
+  *://*)           DL_URL="$POS" ;;
+esac
+
+if [ -n "$DL_URL" ]; then
+  orig="$DL_URL"
+  u="$orig"
+  case "$orig" in "$GHPROXY"*) ;; *) u="$GHPROXY$orig";; esac
+  out=$(printf '%s' "$orig" | sed -E 's|.*/([^/]+)$|\1|')
+  [ -n "$out" ] || out="download.bin"
+  echo "通途加速下载:"
+  echo "  $u"
+  echo "  -> $out"
+  t0=$SECONDS
+  if ! curl -L -f $CURL_EXTRA -o "$out" "$u" 2>/dev/null; then
+    echo "gh-proxy 失败，改直连重试…"
+    curl -L -f $CURL_EXTRA -o "$out" "$orig" || exit 1
+  fi
+  dt=$((SECONDS - t0)); [ "$dt" -lt 1 ] && dt=1
+  bytes=$(wc -c < "$out" | tr -d ' ')
+  mb=$(awk "BEGIN{printf \"%.2f\", $bytes/1048576}")
+  spd=$(awk "BEGIN{printf \"%.1f\", $bytes/1048576/$dt}")
+  echo "完成: $out ($mb MB, ${dt}s, $spd MB/s)"
+  exit 0
+fi
+if [ -n "$CLONE_REPO" ]; then
+  cu="${GHPROXY}https://github.com/$CLONE_REPO"
+  echo "通途加速克隆: $cu"
+  git clone "$cu"
+  exit $?
+fi
+# 单参数 doctor/reset 用法；或站点名
+if [ -n "$POS" ]; then
+  if is_mode "$POS"; then MODE="$POS"
+  elif is_site "$POS"; then SITE="$POS"
+  else echo "未知站点: $POS。可选: github, hf, docker, npm, pypi, google"; exit 2; fi
+fi
+is_mode "$MODE" || { echo "未知模式: $MODE"; exit 2; }
+is_site "$SITE" || { echo "未知站点: $SITE"; exit 2; }
+
+# ---------- doctor：体检 ----------
+if [ "$MODE" = "doctor" ]; then
+  gh=$(https_ok "https://github.com" && echo true || echo false)
+  api=$(https_ok "https://api.github.com" && echo true || echo false)
+  raw=$(https_ok "https://raw.githubusercontent.com" && echo true || echo false)
+  hf=$(https_ok "https://huggingface.co" && echo true || echo false)
+  pp=$(find_local_proxy || true)
+  adm=$(can_write_hosts && echo true || echo false)
+  dns=$(resolve_dns "github.com" | tr '\n' ' ' | sed 's/ $//')
+  if [ "$JSON" = "1" ]; then
+    printf '{"github":%s,"api":%s,"raw":%s,"hf":%s,"localProxy":%s,"admin":%s,"dns":"%s"}\n' \
+      "$gh" "$api" "$raw" "$hf" "${pp:-0}" "$adm" "$(json_str "$dns")"
+    exit 0
+  fi
+  yn() { [ "$1" = "true" ] && echo "通" || echo "不通"; }
+  echo "===== 通途体检 ====="
+  echo "github.com 直达 : $(yn "$gh")"
+  echo "api.github.com  : $(yn "$api")"
+  echo "raw.githubusercontent: $(yn "$raw")"
+  echo "huggingface.co  : $(yn "$hf")"
+  echo "本地代理端口    : ${pp:-无}"
+  echo "root/sudo 权限  : $( [ "$adm" = "true" ] && echo "有" || echo "无(写 hosts 需要)")"
+  echo "阿里 DoH 解析   : ${dns:-失败}"
+  exit 0
+fi
+
+# ---------- reset：清掉 hosts 里通途写的条目 ----------
+if [ "$MODE" = "reset" ]; then
+  if remove_hosts_block; then echo "已清除 hosts 中通途写入的条目。"
+  else echo "hosts 无通途条目，或清除需要权限（sudo）。"; fi
+  exit 0
+fi
+
+# ---------- 主流程 ----------
+reachable=$(https_ok "$(site_url "$SITE")" && echo true || echo false)
+proxy_port=$(find_local_proxy || true)
+hosts_written="false"
+
+# auto 策略：通 → 直接开；不通且能写 hosts → 写 hosts；否则代理；再不行 → 镜像
+effective="$MODE"
+if [ "$MODE" = "auto" ]; then
+  if [ "$reachable" = "true" ];        then effective="direct"
+  elif can_write_hosts;                then effective="hosts"
+  elif [ -n "$proxy_port" ];           then effective="proxy"
+  else                                      effective="mirror"; fi
+fi
+
+desc=$(site_desc "$SITE"); url=$(site_url "$SITE"); mirror=$(site_mirror "$SITE")
+result_json() {
+  printf '{"site":"%s","desc":"%s","url":"%s","mode":"%s","reachable":%s,"proxy":%s,"hostsWritten":%s,"mirror":"%s"}\n' \
+    "$(json_str "$SITE")" "$(json_str "$desc")" "$(json_str "$url")" "$1" \
+    "$reachable" "${proxy_port:-0}" "$hosts_written" "$(json_str "$2")"
+}
+say() { [ "$JSON" = "1" ] || echo "$1"; }
+
+case "$effective" in
+  direct)
+    say "[$desc] 网络直达，直接打开 $url"
+    open_url "$url"
+    [ "$JSON" = "1" ] && result_json "direct" ""
+    ;;
+  hosts)
+    mapfile_lines=""
+    for h in $(site_hosts "$SITE"); do
+      ips=$(resolve_dns "$h")
+      [ -n "$ips" ] || continue
+      chosen=""
+      for ip in $ips; do
+        # 用 --resolve 验证该 IP 的 443 可达
+        if curl -s $CURL_EXTRA -o /dev/null -r 0-0 --connect-timeout 1.5 --max-time 3 \
+             --resolve "$h:443:$ip" "https://$h/" >/dev/null 2>&1; then chosen="$ip"; break; fi
+      done
+      [ -n "$chosen" ] || chosen=$(printf '%s\n' "$ips" | head -1)
+      mapfile_lines="$mapfile_lines$chosen	$h
+"
+    done
+    if [ -z "$mapfile_lines" ]; then
+      say "DoH 解析失败，改用镜像。"
+      open_url "$mirror$url"
+      [ "$JSON" = "1" ] && result_json "mirror" "$mirror"
+    elif printf '%s' "$mapfile_lines" | write_hosts_block; then
+      hosts_written="true"
+      flush_dns
+      say "[$desc] 已写入 hosts: $(printf '%s' "$mapfile_lines" | tr '\n' ' ')"
+      open_url "$url"
+      [ "$JSON" = "1" ] && result_json "hosts" ""
+    else
+      say "写 hosts 需要权限（sudo ./tonglu.sh ...），本次退回直接打开。"
+      open_url "$url"
+      [ "$JSON" = "1" ] && result_json "direct" ""
+    fi
+    ;;
+  proxy)
+    pp_env="${proxy_port:-}"
+    [ -z "$pp_env" ] && pp_env=$(printf '%s' "${https_proxy:-${HTTPS_PROXY:-${http_proxy:-${HTTP_PROXY:-}}}}" | sed -E 's|.*:([0-9]+)/?$|\1|')
+    export HTTP_PROXY="http://127.0.0.1:$pp_env" HTTPS_PROXY="http://127.0.0.1:$pp_env"
+    say "[$desc] 走本地代理 127.0.0.1:$pp_env 打开"
+    open_url "$url"
+    [ "$JSON" = "1" ] && result_json "proxy" ""
+    ;;
+  mirror)
+    if [ "$SITE" = "github" ]; then murl="$mirror$url"
+    elif [ -n "$mirror" ]; then
+      path="$url"; path="${path#https://}"; murl="$mirror/${path#*/}"
+      [ "$SITE" = "hf" ] && murl="$mirror${url#https://huggingface.co}"
+      [ "$SITE" = "npm" ] && murl="$mirror"
+      [ "$SITE" = "pypi" ] && murl="$mirror/simple"
+    else murl="$url"; fi
+    say "[$desc] 镜像模式: $murl"
+    open_url "$murl"
+    [ "$JSON" = "1" ] && result_json "mirror" "$murl"
+    ;;
+esac
+exit 0
