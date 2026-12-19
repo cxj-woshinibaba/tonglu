@@ -142,6 +142,18 @@ function Test-Port($hostName, $port = 443, $timeoutMs = 2500) {
     } catch { return $false }
 }
 
+# TLS(SNI) 级验证：443 握手 + 证书 + HTTP 响应，比纯 TCP 握手更接近真实可用
+function Test-IpHttps($ip, $hostName, $timeoutMs = 2500) {
+    try {
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+        [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+        $req = [System.Net.HttpWebRequest]::Create("https://${ip}/")
+        $req.Host = $hostName
+        $req.Method = "HEAD"; $req.Timeout = $timeoutMs; $req.ReadWriteTimeout = $timeoutMs
+        $resp = $req.GetResponse(); $resp.Close(); return $true
+    } catch { return $false }
+}
+
 function Resolve-DnsVia($name) {
     # 国内 DoH：阿里 dns.alidns.com，返回 A 记录数组
     foreach ($ep in @("https://dns.alidns.com/resolve?name=$name&type=1",
@@ -248,8 +260,14 @@ function Invoke-TlRefresh {
                      "objects.githubusercontent.com","github.githubassets.com","huggingface.co")) {
         $ips = Resolve-DnsVia $h
         if ($ips.Count -gt 0) {
-            foreach ($ip in $ips) { if (Test-Port $ip 443 1500) { $map[$h] = $ip; break } }
-            if (-not $map.ContainsKey($h)) { $map[$h] = $ips[0] }
+            $tcpOk = @()
+            foreach ($ip in $ips) {
+                if (Test-Port $ip 443 1500) {
+                    $tcpOk += $ip
+                    if (Test-IpHttps $ip $h 2000) { $map[$h] = $ip; break }
+                }
+            }
+            if (-not $map.ContainsKey($h) -and $tcpOk.Count -gt 0) { $map[$h] = $tcpOk[0] }
         }
     }
     if ($map.Count -eq 0) {
@@ -317,11 +335,15 @@ switch ($effective) {
         foreach ($h in $S.hosts) {
             $ips = Resolve-DnsVia $h
             if ($ips.Count -gt 0) {
-                # 逐个验证 443 可达，选通的第一个
+                # 先 TCP 握手，再 TLS(SNI) 验证，选真实可用的第一个；全 TLS 不通则退回 TCP 通的
+                $tcpOk = @()
                 foreach ($ip in $ips) {
-                    if (Test-Port $ip 443 1500) { $map[$h] = $ip; break }
+                    if (Test-Port $ip 443 1500) {
+                        $tcpOk += $ip
+                        if (Test-IpHttps $ip $h 2000) { $map[$h] = $ip; break }
+                    }
                 }
-                if (-not $map.ContainsKey($h)) { $map[$h] = $ips[0] }
+                if (-not $map.ContainsKey($h) -and $tcpOk.Count -gt 0) { $map[$h] = $tcpOk[0] }
             }
         }
         if ($map.Count -eq 0) {
