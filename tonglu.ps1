@@ -1,0 +1,264 @@
+﻿# ============================================================
+#  TongLu 通途 v1.0  ——  国内直达 GitHub 等海外站点
+#  零依赖：只需 Windows 自带 PowerShell 5.1+
+#  用法:  .\tonglu.ps1 [站点] [-Mode auto|hosts|proxy|mirror|doctor|reset]
+#  站点:  github(默认) | hf | docker | npm | pypi | google
+#  示例:  .\tonglu.ps1            # 打通并打开 GitHub
+#         .\tonglu.ps1 doctor     # 网络体检
+#         .\tonglu.ps1 hf         # HuggingFace 走 hf-mirror
+# ============================================================
+[CmdletBinding()]
+param(
+    [Parameter(Position = 0)][string]$Site = "github",
+    [ValidateSet("auto","hosts","proxy","mirror","doctor","reset")]
+    [string]$Mode = "auto",
+    [switch]$NoOpen,
+    [switch]$Json
+)
+# ---------- 下载加速：tonglu <url> / tonglu dl <url> / tonglu clone owner/repo ----------
+$dlUrl = $null; $cloneRepo = $null
+if ($Site -match '^(?:dl\s+)?(https?://\S+)$') { $dlUrl = $Matches[1] }
+elseif ($Site -match '^clone\s+(?:https://github\.com/)?(\S+)$') { $cloneRepo = $Matches[1] }
+if ($dlUrl) {
+    $orig = $dlUrl
+    $u = if ($orig -match '^https://gh-proxy\.com/') { $orig } else { "https://gh-proxy.com/$orig" }
+    $out = Join-Path (Get-Location) ([regex]::Matches($orig, '/([^/]+)$') | ForEach-Object { $_.Groups[1].Value })
+    if (-not $out) { $out = Join-Path (Get-Location) "download.bin" }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Write-Host ("通途加速下载:`n  {0}`n  -> {1}" -f $u, $out)
+    try { Invoke-WebRequest $u -OutFile $out -UseBasicParsing }
+    catch {
+        Write-Host "gh-proxy 失败，改直连重试…"
+        $u = $orig; Invoke-WebRequest $u -OutFile $out -UseBasicParsing
+    }
+    $sw.Stop()
+    $mb = [math]::Round((Get-Item $out).Length / 1MB, 2)
+    Write-Host ("完成: {0} ({1} MB, {2:N1}s, {3:N1} MB/s)" -f $out, $mb, $sw.Elapsed.TotalSeconds, ($mb / [math]::Max($sw.Elapsed.TotalSeconds, 0.1)))
+    exit 0
+}
+if ($cloneRepo) {
+    $cu = "https://gh-proxy.com/https://github.com/$cloneRepo"
+    Write-Host ("通途加速克隆: {0}" -f $cu)
+    git clone $cu
+    exit $LASTEXITCODE
+}
+$ErrorActionPreference = "Stop"
+$ProgressPreference    = "SilentlyContinue"
+$HostsPath = "$env:SystemRoot\System32\drivers\etc\hosts"
+$Tag      = "# TongLu"
+
+# ---------- 站点表：域名 -> [直达域名, 镜像域名(可空), 说明] ----------
+$Sites = @{
+    "github" = @{
+        hosts = @("github.com","codeload.github.com","objects.githubusercontent.com",
+                  "raw.githubusercontent.com","api.github.com","github.githubassets.com")
+        mirror = "https://gh-proxy.com/"   # raw/release/clone 加速前缀
+        url = "https://github.com"
+        desc = "GitHub 主站"
+    }
+    "hf" = @{
+        hosts = @("huggingface.co")
+        mirror = "https://hf-mirror.com"   # 直接换域名
+        url = "https://huggingface.co"
+        desc = "Hugging Face"
+    }
+    "docker" = @{
+        hosts = @("registry-1.docker.io","auth.docker.io","index.docker.io")
+        mirror = ""
+        url = "https://hub.docker.com"
+        desc = "Docker Hub"
+    }
+    "npm" = @{
+        hosts = @("registry.npmjs.org")
+        mirror = "https://registry.npmmirror.com"
+        url = "https://www.npmjs.com"
+        desc = "npm"
+    }
+    "pypi" = @{
+        hosts = @("pypi.org","files.pythonhosted.org")
+        mirror = "https://pypi.tuna.tsinghua.edu.cn"
+        url = "https://pypi.org"
+        desc = "Python 包"
+    }
+    "google" = @{
+        hosts = @("www.google.com","google.com")
+        mirror = ""
+        url = "https://www.google.com"
+        desc = "Google"
+    }
+}
+$Site = $Site.ToLower()
+# 允许 .\tonglu.ps1 doctor / reset 这种单参数用法
+if (-not $Sites.ContainsKey($Site) -and @("auto","hosts","proxy","mirror","doctor","reset") -contains $Site) {
+    $Mode = $Site; $Site = "github"
+}
+if (-not $Sites.ContainsKey($Site)) {
+    Write-Host ("未知站点: {0}。可选: {1}" -f $Site, ($Sites.Keys -join ", "))
+    exit 2
+}
+$S = $Sites[$Site]
+
+# ---------- 工具函数 ----------
+function Test-Port($hostName, $port = 443, $timeoutMs = 2500) {
+    try {
+        $c = New-Object System.Net.Sockets.TcpClient
+        $ar = $c.BeginConnect($hostName, $port, $null, $null)
+        if (-not $ar.AsyncWaitHandle.WaitOne($timeoutMs)) { $c.Close(); return $false }
+        $c.EndConnect($ar); $c.Close(); return $true
+    } catch { return $false }
+}
+
+function Resolve-DnsVia($name) {
+    # 国内 DoH：阿里 dns.alidns.com，返回 A 记录数组
+    foreach ($ep in @("https://dns.alidns.com/resolve?name=$name&type=1",
+                      "https://doh.pub/dns-query?name=$name&type=1")) {
+        try {
+            $r = Invoke-RestMethod $ep -TimeoutSec 5 -Headers @{accept="application/dns-json"}
+            $ips = @($r.Answer | Where-Object { $_.type -eq 1 } | ForEach-Object { $_.data })
+            if ($ips.Count -gt 0) { return $ips }
+        } catch { }
+    }
+    return @()
+}
+
+function Test-GithubReachable { return (Test-Port "github.com") -or (Test-Port "api.github.com") }
+
+function Find-LocalProxy {
+    # 常见本地代理端口：Clash / v2ray / SSR / Steam++ 等
+    foreach ($p in @(7897,7890,10808,10809,1080,8118,33210)) {
+        if (Test-Port "127.0.0.1" $p 800) { return $p }
+    }
+    return 0
+}
+
+function Write-HostsBlock($ipsMap) {
+    try {
+        $lines = @("")
+        $lines += ("{0} TongLu begin {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm"), $Tag)
+        foreach ($h in $ipsMap.Keys) { $lines += ("{0}`t{1}" -f $ipsMap[$h], $h) }
+        $lines += ("{0} TongLu end {1}" -f $Tag, $Tag)
+        $old = ""
+        if (Test-Path $HostsPath) { $old = Get-Content $HostsPath -Raw }
+        $old = ($old -split "`n" | Where-Object { $_ -notmatch [regex]::Escape($Tag) }) -join "`n"
+        Set-Content -Path $HostsPath -Value ($old + ($lines -join "`n") + "`n") -Encoding ASCII
+        return $true
+    } catch { return $false }
+}
+
+function Remove-HostsBlock {
+    if (-not (Test-Path $HostsPath)) { return }
+    try {
+        $lines = Get-Content $HostsPath | Where-Object { $_ -notmatch [regex]::Escape($Tag) }
+        Set-Content -Path $HostsPath -Value ($lines -join "`n") -Encoding ASCII
+        return $true
+    } catch { return $false }
+}
+
+function Open-Browser($url) {
+    if ($NoOpen) { Write-Host ("URL: {0}" -f $url); return }
+    Start-Process $url | Out-Null
+}
+
+function Is-Admin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    (New-Object Security.Principal.WindowsPrincipal $id).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# ---------- doctor：体检 ----------
+if ($Mode -eq "doctor") {
+    $report = [ordered]@{
+        github  = Test-Port "github.com"
+        api     = Test-Port "api.github.com"
+        raw     = Test-Port "raw.githubusercontent.com"
+        hf      = (Test-Port "huggingface.co")
+        localProxy = (Find-LocalProxy)
+        admin   = (Is-Admin)
+        dns     = (Resolve-DnsVia "github.com")
+    }
+    if ($Json) { $report | ConvertTo-Json -Depth 4; exit 0 }
+    Write-Host "===== 通途体检 ====="
+    Write-Host ("github.com 直达 : {0}" -f ($(if($report.github){"通"}else{"不通"})))
+    Write-Host ("api.github.com  : {0}" -f ($(if($report.api){"通"}else{"不通"})))
+    Write-Host ("raw.githubusercontent: {0}" -f ($(if($report.raw){"通"}else{"不通"})))
+    Write-Host ("huggingface.co  : {0}" -f ($(if($report.hf){"通"}else{"不通"})))
+    Write-Host ("本地代理端口    : {0}" -f ($(if($report.localProxy){$report.localProxy}else{"无"})))
+    Write-Host ("管理员权限      : {0}" -f ($(if($report.admin){"有"}else{"无(写 hosts 需要)"})))
+    Write-Host ("阿里 DoH 解析   : {0}" -f ($(if($report.dns.Count){$report.dns -join ", "}else{"失败"})))
+    exit 0
+}
+
+# ---------- reset：清掉 hosts 里通途写的条目 ----------
+if ($Mode -eq "reset") {
+    if (Remove-HostsBlock) { Write-Host "已清除 hosts 中通途写入的条目。" }
+    else { Write-Host "hosts 无通途条目，或清除需要管理员权限。" }
+    exit 0
+}
+
+# ---------- 主流程 ----------
+$reachable = Test-GithubReachable
+$proxyPort = Find-LocalProxy
+$result = @{ site=$Site; desc=$S.desc; url=$S.url; mode=$Mode; reachable=$reachable;
+            proxy=$proxyPort; hostsWritten=$false; mirror=$null }
+
+# auto 策略：通 → 直接开浏览器；不通且是管理员 → 写 hosts；否则找代理；再不行 → 镜像
+$effective = $Mode
+if ($Mode -eq "auto") {
+    if ($reachable)               { $effective = "direct" }
+    elseif (Is-Admin)             { $effective = "hosts" }
+    elseif ($proxyPort -gt 0)     { $effective = "proxy" }
+    else                          { $effective = "mirror" }
+}
+
+switch ($effective) {
+    "direct" {
+        $result.mode = "direct"
+        if (-not $Json) { Write-Host ("[{0}] 网络直达，直接打开 {1}" -f $S.desc, $S.url) }
+        Open-Browser $S.url
+    }
+    "hosts" {
+        $map = @{}
+        foreach ($h in $S.hosts) {
+            $ips = Resolve-DnsVia $h
+            if ($ips.Count -gt 0) {
+                # 逐个验证 443 可达，选通的第一个
+                foreach ($ip in $ips) {
+                    if (Test-Port $ip 443 1500) { $map[$h] = $ip; break }
+                }
+                if (-not $map.ContainsKey($h)) { $map[$h] = $ips[0] }
+            }
+        }
+        if ($map.Count -eq 0) {
+            $result.mode = "mirror"
+            if (-not $Json) { Write-Host "DoH 解析失败，改用镜像。" }
+            Open-Browser ($S.mirror + $S.url)
+        } elseif (-not (Write-HostsBlock $map)) {
+            Write-Host "写 hosts 需要管理员权限（右键『以管理员身份运行』），本次退回直接打开。"
+            $result.mode = "direct"
+            Open-Browser $S.url
+        } else {
+            $result.mode = "hosts"; $result.hostsWritten = $true
+            ipconfig /flushdns | Out-Null
+            if (-not $Json) {
+                Write-Host ("[{0}] 已写入 hosts: {1}" -f $S.desc, ($map.GetEnumerator() | ForEach-Object {"$($_.Key)->$($_.Value)"}) -join " ")
+                Open-Browser $S.url
+            }
+        }
+    }
+    "proxy" {
+        $result.mode = "proxy"
+        $env:HTTP_PROXY  = "http://127.0.0.1:$proxyPort"
+        $env:HTTPS_PROXY = "http://127.0.0.1:$proxyPort"
+        if (-not $Json) { Write-Host ("[{0}] 走本地代理 127.0.0.1:{1} 打开" -f $S.desc, $proxyPort) }
+        Open-Browser $S.url
+    }
+    "mirror" {
+        $result.mode = "mirror"; $result.mirror = $S.mirror
+        $u = if ($S.mirror.StartsWith("http")) { $S.mirror + $(if($Site -eq "hf"){$S.url.Substring("https://huggingface.co".Length)}else{""}) } else { $S.url }
+        if ($Site -eq "github") { $u = $S.mirror + $S.url }
+        if (-not $Json) { Write-Host ("[{0}] 镜像模式: {1}" -f $S.desc, $u) }
+        Open-Browser $u
+    }
+}
+
+if ($Json) { $result | ConvertTo-Json -Depth 3 }
