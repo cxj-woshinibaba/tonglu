@@ -77,7 +77,7 @@
       el.textContent = ok ? '✓ 本机可直连 GitHub，点上面的按钮即可。' : '✗ 本机直连困难（运营商 DNS 常见），用后备通道即可。';
       el.style.color = ok ? '#1a7f37' : '#9a6700';
     }
-    fetch('https://github.com/favicon.ico?_='+Date.now(), {mode:'no-cors', cache:'no-store'})
+    fetch('https://github.com/robots.txt?_='+Date.now(), {mode:'no-cors', cache:'no-store'})
       .then(function(){ show(true); }, function(){ show(false); });
     setTimeout(function(){ show(false); }, 5000);
   })();
