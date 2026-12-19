@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 #  TongLu 通途 v1.1  ——  国内直达 GitHub 等海外站点
 #  零依赖：只需 Windows 自带 PowerShell 5.1+
 #  用法:  .\tonglu.ps1 [站点] [-Mode auto|hosts|proxy|mirror|doctor|reset|serve|status|stop]
@@ -125,7 +125,7 @@ function Resolve-DnsVia($name) {
 function Test-GithubReachable { return (Test-Port "github.com") -or (Test-Port "api.github.com") }
 
 function Find-LocalProxy {
-    # 常见本地代理端口：Clash / v2ray / SSR / Steam++ 等
+    # 常见本地代理端口：Clash / v2ray / SSR 等（有则用，没有不影响）
     foreach ($p in @(7897,7890,10808,10809,1080,8118,33210)) {
         if (Test-Port "127.0.0.1" $p 800) { return $p }
     }
@@ -236,6 +236,7 @@ if ($Mode -eq "serve") {
         "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","serve-loop")
     Set-Content -Path $TlPidFile -Value $proc.Id
     Write-Host ("通途已启动后台（pid {0}），每 10 分钟刷新一次 hosts。日志: {1}" -f $proc.Id, $TlLog)
+    if (-not (Is-Admin)) { Write-Host "提示: 当前非管理员，写 hosts 可能失败；下载/克隆仍可用 gh-proxy 前缀加速，不影响使用。" }
     exit 0
 }
 if ($Mode -eq "status") {

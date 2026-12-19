@@ -9,8 +9,8 @@
 ## AI 规则（会话开始时执行一次即可）
 
 1. 本会话首次需要访问 GitHub / HF / raw / clone / 下载海外资源前，先查状态：
-   - Windows：`.\tonglu.ps1 status`（新机器先 `irm <仓库raw地址> -OutFile $env:TEMP\tonglu.ps1`）
-   - macOS / Linux：`./tonglu.sh status`（新机器：`curl -fsSL <仓库raw地址> -o /tmp/tonglu.sh`）
+   - Windows：`.\tonglu.ps1 status`（新机器先 `irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1`）
+   - macOS / Linux：`./tonglu.sh status`（新机器：`curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.sh -o /tmp/tonglu.sh`）
 2. 未运行 → 启动常驻：`.\tonglu.ps1 serve` / `./tonglu.sh serve`。之后它一直在后台，无需再管。
 3. 之后所有 github.com 等的下载/克隆**直接走原地址**即可；个别失败时兜底：给 URL 套前缀 `https://gh-proxy.com/`。
 4. 状态查询/停止/体检：`status`（支持 `-Json` / `--json`）、`stop`、`doctor`、`reset`。
@@ -33,6 +33,6 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibab
 
 发给朋友这一个网址即可：**https://cxj-woshinibaba.github.io/tonglu/**
 
-- iPhone / 安卓：页面自动给「打开 GitHub」按钮；打不开就用 `https://gh-proxy.com/` 前缀。
+- iPhone / 安卓：页面自动检测能否直连并给「打开 GitHub」按钮；打不开页面内置后备通道（jsDelivr 浏览 + gh-proxy 下载 ZIP），无需任何配置。
 - 电脑：自动按系统显示对应一条命令（带复制），跑完即常驻后台。
 - 把该网址交给 AI，AI 按本文件规则自行拉起。

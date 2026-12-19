@@ -29,6 +29,7 @@
 <div class="wrap">
   <h1>通途 TongLu</h1>
   <p class="sub">一个网址，让国内设备连上 GitHub / Hugging Face。零安装。</p>
+  <p class="hint" id="probe" style="margin:-18px 0 24px">正在检测本机能否直连 GitHub…</p>
 
   <!-- 手机：点一下就行，打不开有后备通道 -->
   <div id="phone" class="hide">
@@ -70,6 +71,16 @@
   } else if (!mobile) {
     document.getElementById('card-mac').classList.add('hide');
   }
+  (function(){
+    var el = document.getElementById('probe'), done = false;
+    function show(ok){ if (done) return; done = true;
+      el.textContent = ok ? '✓ 本机可直连 GitHub，点上面的按钮即可。' : '✗ 本机直连困难（运营商 DNS 常见），用后备通道即可。';
+      el.style.color = ok ? '#1a7f37' : '#9a6700';
+    }
+    fetch('https://github.com/favicon.ico?_='+Date.now(), {mode:'no-cors', cache:'no-store'})
+      .then(function(){ show(true); }, function(){ show(false); });
+    setTimeout(function(){ show(false); }, 5000);
+  })();
   function copy(id){
     navigator.clipboard.writeText(document.getElementById(id).textContent).then(function(){
       var b = event.target; b.textContent = '已复制 ✓'; setTimeout(function(){ b.textContent = '复制'; }, 1500);

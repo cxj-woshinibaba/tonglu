@@ -242,6 +242,7 @@ if [ "$MODE" = "serve" ]; then
   echo $! > "$TL_PID"
   sleep 1
   echo "通途已启动后台（pid $(cat "$TL_PID")），每 10 分钟刷新一次 hosts。日志: $TL_LOG"
+  can_write_hosts || echo "提示: 当前无 root/免密 sudo，写 /etc/hosts 可能失败；下载/克隆仍可用 gh-proxy 前缀加速，不影响使用。"
   exit 0
 fi
 if [ "$MODE" = "status" ]; then
