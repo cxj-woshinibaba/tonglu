@@ -144,6 +144,8 @@ function Test-Port($hostName, $port = 443, $timeoutMs = 2500) {
 
 # TLS(SNI) 级验证：443 握手 + 证书 + HTTP 响应，比纯 TCP 握手更接近真实可用
 function Test-IpHttps($ip, $hostName, $timeoutMs = 2500) {
+    # IP 直连时证书域名必然不匹配，探测期临时放行，用完恢复全局回调
+    $oldCb = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
     try {
         [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
         [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
@@ -152,6 +154,7 @@ function Test-IpHttps($ip, $hostName, $timeoutMs = 2500) {
         $req.Method = "HEAD"; $req.Timeout = $timeoutMs; $req.ReadWriteTimeout = $timeoutMs
         $resp = $req.GetResponse(); $resp.Close(); return $true
     } catch { return $false }
+    finally { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $oldCb }
 }
 
 function Resolve-DnsVia($name) {
