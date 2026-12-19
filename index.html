@@ -79,7 +79,7 @@
     }
     fetch('https://github.com/robots.txt?_='+Date.now(), {mode:'no-cors', cache:'no-store'})
       .then(function(){ show(true); }, function(){ show(false); });
-    setTimeout(function(){ show(false); }, 5000);
+    setTimeout(function(){ show(false); }, 12000);
   })();
   function copy(id){
     navigator.clipboard.writeText(document.getElementById(id).textContent).then(function(){
