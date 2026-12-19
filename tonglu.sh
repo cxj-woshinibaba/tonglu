@@ -218,7 +218,7 @@ fi
 # ---------- serve：常驻后台（AI 接入用） ----------
 TL_DIR="$HOME/.tonglu"; TL_PID="$TL_DIR/tonglu.pid"; TL_LOG="$TL_DIR/tonglu.log"; TL_EVERY=600
 serve_refresh() {
-  local lines="" h ips chosen ip
+  local lines="" h ips chosen ip main_ok=""
   for h in github.com codeload.github.com raw.githubusercontent.com api.github.com \
            objects.githubusercontent.com github.githubassets.com huggingface.co; do
     ips=$(resolve_dns "$h"); [ -n "$ips" ] || continue
@@ -227,11 +227,15 @@ serve_refresh() {
       if curl -s $CURL_EXTRA -o /dev/null -r 0-0 --connect-timeout 1.5 --max-time 3 \
            --resolve "$h:443:$ip" "https://$h/" >/dev/null 2>&1; then chosen="$ip"; break; fi
     done
-    [ -n "$chosen" ] || chosen=$(printf '%s\n' "$ips" | head -1)
+    [ -n "$chosen" ] || continue
+    [ "$h" = "github.com" ] && main_ok=1
     lines="$lines$chosen	$h
 "
   done
-  if [ -z "$lines" ]; then echo "$(date '+%F %T') refresh: DoH 全部失败"; return 1; fi
+  # 主站没过 TLS 就不动旧 hosts（否则会把还能用的 github.com 记录删掉）
+  if [ "$main_ok" != "1" ]; then
+    echo "$(date '+%F %T') refresh: 主站 github.com TLS 未通过，保留旧 hosts"; return 1
+  fi
   remove_hosts_block 2>/dev/null
   if printf '%s' "$lines" | write_hosts_block; then
     flush_dns
@@ -249,11 +253,14 @@ if [ "$MODE" = "serve" ]; then
   if [ -f "$TL_PID" ] && kill -0 "$(cat "$TL_PID" 2>/dev/null)" 2>/dev/null; then
     echo "通途已在后台运行（pid $(cat "$TL_PID")）。"; exit 0
   fi
+  if ! can_write_hosts; then
+    echo "写 /etc/hosts 需要 root 或免密 sudo，请用: sudo ./tonglu.sh serve"
+    exit 1
+  fi
   nohup bash "$0" serve-loop >>"$TL_LOG" 2>&1 &
   echo $! > "$TL_PID"
   sleep 1
   echo "通途已启动后台（pid $(cat "$TL_PID")），每 10 分钟刷新一次 hosts。日志: $TL_LOG"
-  can_write_hosts || echo "提示: 当前无 root/免密 sudo，写 /etc/hosts 可能失败；下载/克隆仍可用 gh-proxy 前缀加速，不影响使用。"
   exit 0
 fi
 if [ "$MODE" = "status" ]; then

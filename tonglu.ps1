@@ -306,8 +306,9 @@ function Invoke-TlRefresh {
             if (Test-IpHttps $ip $h 2000) { $map[$h] = $ip; break }
         }
     }
-    if ($map.Count -eq 0) {
-        Add-Content $TlLog ("{0} refresh: DoH/TLS 全部失败" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss")); return
+    # 主站没过 TLS 就不动旧 hosts（否则会把还能用的 github.com 记录删掉）
+    if (-not $map.ContainsKey($S.hosts[0])) {
+        Add-Content $TlLog ("{0} refresh: 主站 {1} TLS 未通过，保留旧 hosts" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $S.hosts[0]); return
     }
     if (-not (Write-HostsBlock $map)) {
         Add-Content $TlLog ("{0} refresh: 写 hosts 失败（非管理员？）" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss")); return
@@ -364,8 +365,12 @@ if ($Mode -eq "stop") {
         try {
             Start-Process powershell -WindowStyle Hidden -Verb RunAs -ArgumentList @(
                 "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","stop") | Out-Null
-            Start-Sleep -Seconds 3
-            try { Get-Process -Id $run -ErrorAction Stop | Out-Null } catch { $alive = $false }
+            # 等 UAC 点「是」+ 子进程停掉守护，最多轮询 15 秒再下结论
+            $deadline = (Get-Date).AddSeconds(15)
+            while ((Get-Date) -lt $deadline) {
+                Start-Sleep -Milliseconds 500
+                try { Get-Process -Id $run -ErrorAction Stop | Out-Null } catch { $alive = $false; break }
+            }
         } catch { Write-Host "UAC 被取消，守护仍在（pid $run）。" }
     }
     if (-not $alive) {

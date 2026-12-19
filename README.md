@@ -30,7 +30,7 @@
 ## 快速开始（小白版）
 
 1. 下载本仓库（[Releases](../../releases) 或点绿色按钮 **Code → Download ZIP**）
-2. **Windows**：双击 **`通途.bat`**，或直接双击 **`通途.exe`**（同一脚本打包版，免装 PowerShell 命令行）—— 浏览器自动打开 GitHub ✅
+2. **Windows**：双击 **`通途.bat`**，或直接双击 **`通途.exe`**（同一脚本打包版）—— 自动尝试 直连 / 本地代理 / hosts，都失败会在窗口给出说明（弹一次 UAC 点「是」即可）
    **macOS / Linux**：终端运行 `bash tonglu.sh` ✅
 
 > 下载慢？用镜像下载：`https://gh-proxy.com/https://github.com/cxj-woshinibaba/tonglu/archive/refs/heads/main.zip`

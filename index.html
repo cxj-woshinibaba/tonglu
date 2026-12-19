@@ -50,7 +50,7 @@
       <h2>后备通道（文件镜像，非 GitHub 首页）</h2>
       <p style="margin-bottom:8px"><a class="btn btn2" href="https://cdn.jsdelivr.net/gh/cxj-woshinibaba/tonglu@main/">浏览仓库文件 →</a></p>
       <p style="margin-bottom:8px"><a class="btn btn2" href="https://gh-proxy.com/https://github.com/cxj-woshinibaba/tonglu/archive/refs/heads/main.zip">下载本仓库 ZIP →</a></p>
-      <p class="hint">jsDelivr 是本仓库的文件镜像（浏览/下载文件用），不是 GitHub 首页；首页要靠代理或电脑端命令。还打不开 = 当前网络封得狠，换 4G/5G 再试。</p>
+      <p class="hint">jsDelivr 是本仓库的文件镜像（浏览/下载文件用），不是 GitHub 首页；首页要靠代理或电脑端命令。还打不开 = 当前网络封得狠，换网络或开代理再试。</p>
     </div>
   </div>
 
@@ -91,7 +91,7 @@
         el.textContent = mobile ? '✓ 本机可直连 GitHub，点上面的按钮即可。' : '✓ 本机可直连 GitHub，页内命令可直接用。';
         el.style.color = '#1a7f37';
       } else {
-        el.textContent = mobile ? '✗ 本机直连困难（运营商 DNS 常见），用后备通道即可。' : '✗ 本机直连 GitHub 困难（运营商 DNS 常见）；下方命令自带 gh-proxy 镜像，不受影响。';
+        el.textContent = mobile ? '✗ 本机直连困难（运营商 DNS 常见），用后备通道，或换网络 / 开代理。' : '✗ 本机直连 GitHub 困难（运营商 DNS 常见）；下方命令经 gh-proxy 下载通途脚本，写 hosts 时 Windows 会弹一次 UAC，点「是」即可。';
         el.style.color = '#9a6700';
       }
     }
