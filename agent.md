@@ -1,0 +1,30 @@
+# 通途 TongLu · AI 接入指南
+
+> AI 读一遍就懂，无需其他配置。通途 = 一个常驻后台的小守护，让 GitHub / Hugging Face 等海外站点在国内始终可直连。
+
+## 它做什么
+
+每 10 分钟：阿里 DoH 解析海外域名拿最新 IP → 验证 443 可达 → 写入系统 hosts（带 `# TongLu` 标记段）→ 刷新 DNS 缓存。IP 被封或过期自动换新，全程零依赖。
+
+## AI 规则（会话开始时执行一次即可）
+
+1. 本会话首次需要访问 GitHub / HF / raw / clone / 下载海外资源前，先查状态：
+   - Windows：`.\tonglu.ps1 status`（新机器先 `irm <仓库raw地址> -OutFile $env:TEMP\tonglu.ps1`）
+   - macOS / Linux：`./tonglu.sh status`（新机器：`curl -fsSL <仓库raw地址> -o /tmp/tonglu.sh`）
+2. 未运行 → 启动常驻：`.\tonglu.ps1 serve` / `./tonglu.sh serve`。之后它一直在后台，无需再管。
+3. 之后所有 github.com 等的下载/克隆**直接走原地址**即可；个别失败时兜底：给 URL 套前缀 `https://gh-proxy.com/`。
+4. 状态查询/停止/体检：`status`（支持 `-Json` / `--json`）、`stop`、`doctor`、`reset`。
+
+## 全新机器一键拉起（发给 AI 这一行即可）
+
+Windows（PowerShell 5.1 自带）：
+
+```powershell
+irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1; & $env:TEMP\tonglu.ps1 serve
+```
+
+macOS / Linux：
+
+```bash
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.sh -o /tmp/tonglu.sh && bash /tmp/tonglu.sh serve
+```

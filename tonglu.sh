@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # ============================================================
-#  TongLu 通途 v1.1 (bash 版)  ——  国内直达 GitHub 等海外站点
+#  TongLu 通途 v1.2 (bash 版)  ——  国内直达 GitHub 等海外站点
 #  适用: macOS / Linux / Git Bash（Windows 用 tonglu.ps1）
 #  零依赖: 只需系统自带 bash + curl
-#  用法:  ./tonglu.sh [站点] [--mode auto|hosts|proxy|mirror|doctor|reset]
+#  用法:  ./tonglu.sh [站点] [--mode auto|hosts|proxy|mirror|doctor|reset|serve|status|stop]
 #  站点:  github(默认) | hf | docker | npm | pypi | google
 #  示例:  ./tonglu.sh            # 打通并打开 GitHub
 #         ./tonglu.sh doctor     # 网络体检
-#         ./tonglu.sh hf         # HuggingFace 走 hf-mirror
+#         ./tonglu.sh serve      # 常驻后台，每 10 分钟刷新 hosts（AI 接入用）
+#         ./tonglu.sh status     # 查后台状态 / stop 停
 #         ./tonglu.sh clone owner/repo   # gh-proxy 加速克隆
 # ============================================================
 set -u
@@ -44,7 +45,7 @@ site_desc() { case "$1" in
   npm) echo "npm";; pypi) echo "Python 包";; google) echo "Google";;
 esac; }
 is_site() { case "$1" in github|hf|docker|npm|pypi|google) return 0;; *) return 1;; esac; }
-is_mode() { case "$1" in auto|hosts|proxy|mirror|doctor|reset) return 0;; *) return 1;; esac; }
+is_mode() { case "$1" in auto|hosts|proxy|mirror|doctor|reset|serve|stop|status|serve-loop) return 0;; *) return 1;; esac; }
 
 # ---------- 工具函数 ----------
 https_ok() { # url -> 0=通
@@ -200,6 +201,66 @@ fi
 if [ "$MODE" = "reset" ]; then
   if remove_hosts_block; then echo "已清除 hosts 中通途写入的条目。"
   else echo "hosts 无通途条目，或清除需要权限（sudo）。"; fi
+  exit 0
+fi
+
+# ---------- serve：常驻后台（AI 接入用） ----------
+TL_DIR="$HOME/.tonglu"; TL_PID="$TL_DIR/tonglu.pid"; TL_LOG="$TL_DIR/tonglu.log"; TL_EVERY=600
+serve_refresh() {
+  local lines="" h ips chosen ip
+  for h in github.com codeload.github.com raw.githubusercontent.com api.github.com \
+           objects.githubusercontent.com github.githubassets.com huggingface.co; do
+    ips=$(resolve_dns "$h"); [ -n "$ips" ] || continue
+    chosen=""
+    for ip in $ips; do
+      if curl -s $CURL_EXTRA -o /dev/null -r 0-0 --connect-timeout 1.5 --max-time 3 \
+           --resolve "$h:443:$ip" "https://$h/" >/dev/null 2>&1; then chosen="$ip"; break; fi
+    done
+    [ -n "$chosen" ] || chosen=$(printf '%s\n' "$ips" | head -1)
+    lines="$lines$chosen	$h
+"
+  done
+  if [ -z "$lines" ]; then echo "$(date '+%F %T') refresh: DoH 全部失败"; return 1; fi
+  remove_hosts_block 2>/dev/null
+  if printf '%s' "$lines" | write_hosts_block; then
+    flush_dns
+    echo "$(date '+%F %T') refresh: $(printf '%s' "$lines" | tr '\n' ' ')"
+  else
+    echo "$(date '+%F %T') refresh: 写 /etc/hosts 需 sudo"
+  fi
+}
+if [ "$MODE" = "serve-loop" ]; then
+  while :; do serve_refresh; sleep "$TL_EVERY"; done
+  exit 0
+fi
+if [ "$MODE" = "serve" ]; then
+  mkdir -p "$TL_DIR"
+  if [ -f "$TL_PID" ] && kill -0 "$(cat "$TL_PID" 2>/dev/null)" 2>/dev/null; then
+    echo "通途已在后台运行（pid $(cat "$TL_PID")）。"; exit 0
+  fi
+  nohup bash "$0" serve-loop >>"$TL_LOG" 2>&1 &
+  echo $! > "$TL_PID"
+  sleep 1
+  echo "通途已启动后台（pid $(cat "$TL_PID")），每 10 分钟刷新一次 hosts。日志: $TL_LOG"
+  exit 0
+fi
+if [ "$MODE" = "status" ]; then
+  if [ -f "$TL_PID" ] && kill -0 "$(cat "$TL_PID" 2>/dev/null)" 2>/dev/null; then
+    last=$(tail -1 "$TL_LOG" 2>/dev/null)
+    if [ "$JSON" = "1" ]; then
+      printf '{"running":true,"pid":%s,"last":"%s"}\n' "$(cat "$TL_PID")" "$(json_str "$last")"
+    else
+      echo "通途: 后台运行中（pid $(cat "$TL_PID")）"; echo "最近刷新: ${last:-暂无}"
+    fi
+    exit 0
+  fi
+  if [ "$JSON" = "1" ]; then printf '{"running":false}\n'
+  else echo "通途: 未运行。启动: $0 serve"; fi
+  exit 0
+fi
+if [ "$MODE" = "stop" ]; then
+  if [ -f "$TL_PID" ] && kill "$(cat "$TL_PID")" 2>/dev/null; then rm -f "$TL_PID"; echo "已停止后台通途。"
+  else rm -f "$TL_PID" 2>/dev/null; echo "通途未在运行。"; fi
   exit 0
 fi
 

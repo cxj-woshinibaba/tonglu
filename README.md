@@ -22,11 +22,21 @@ hosts 也不行    → 自动走本地代理（Clash / v2ray / Steam++ 等）
 
 ## 给 AI 的用法（Agent / Skill 版）
 
-把仓库交给任意 AI（Claude Code、Codex、Cursor…），说一句：
+**全新机器**（什么都没装、从没碰过 GitHub）只需给 AI 下面一行，它会自动下载、拉起后台，此后一直常驻：
 
+```powershell
+# Windows（PowerShell 5.1 自带）
+irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1; & $env:TEMP\tonglu.ps1 serve
 ```
-运行 tonglu.ps1，帮我打开 GitHub
+
+```bash
+# macOS / Linux
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.sh -o /tmp/tonglu.sh && bash /tmp/tonglu.sh serve
 ```
+
+`serve` 启动后通途**常驻后台**：每 10 分钟刷新一次 hosts（IP 被封自动换新）。之后用户让 AI 下载 GitHub 上任何东西，AI 直接走原地址即可，无需再做任何事。详见 [agent.md](agent.md)。
+
+状态与管理：`status`（支持 `-Json` / `--json`）、`stop`、`doctor`、`reset`。日志在 `~/.tonglu/tonglu.log`（Windows 为 `%USERPROFILE%\.tonglu\`）。
 
 机器可读输出（AI 最爱）：
 
@@ -53,6 +63,7 @@ Windows（PowerShell 5.1+，系统自带）：
 .\tonglu.ps1 github -Mode proxy   # 强制走本地代理
 .\tonglu.ps1 github -NoOpen       # 只打通不打开
 .\tonglu.ps1 reset           # 清掉写入 hosts 的条目
+.\tonglu.ps1 serve / status / stop   # 常驻后台：启动 / 查状态 / 停止
 ```
 
 macOS / Linux（bash + curl）：
@@ -64,6 +75,7 @@ macOS / Linux（bash + curl）：
 ./tonglu.sh github --mode proxy   # 强制走本地代理
 ./tonglu.sh github --no-open      # 只打通不打开
 ./tonglu.sh reset            # 清掉写入 /etc/hosts 的条目
+./tonglu.sh serve / status / stop       # 常驻后台：启动 / 查状态 / 停止
 ```
 
 ## 下载加速（Release / raw / clone）
@@ -100,7 +112,7 @@ Windows 10 / 11（PowerShell 5.1+，系统自带）→ `tonglu.ps1`；macOS / Li
 
 ## English
 
-A ~3 KB zero-dependency script (PowerShell `tonglu.ps1` + bash `tonglu.sh`) that makes GitHub, Hugging Face and other overseas sites accessible from mainland China: TCP probes → fresh IPs via AliDNS DoH written to `hosts` → local proxy fallback → domestic mirror fallback. Double-click `通途.bat` on Windows or run `./tonglu.sh` on macOS/Linux; add `-Json` / `--json` for AI agents. MIT licensed.
+A ~3 KB zero-dependency script (PowerShell `tonglu.ps1` + bash `tonglu.sh`) that makes GitHub, Hugging Face and other overseas sites accessible from mainland China: TCP probes → fresh IPs via AliDNS DoH written to `hosts` → local proxy fallback → domestic mirror fallback. Double-click `通途.bat` on Windows or run `./tonglu.sh` on macOS/Linux; `serve` keeps it resident in the background (refreshes hosts every 10 min) — one command on a fresh machine, see `agent.md`. Add `-Json` / `--json` for AI agents. MIT licensed.
 
 ## License
 

@@ -1,16 +1,17 @@
 ﻿# ============================================================
-#  TongLu 通途 v1.0  ——  国内直达 GitHub 等海外站点
+#  TongLu 通途 v1.1  ——  国内直达 GitHub 等海外站点
 #  零依赖：只需 Windows 自带 PowerShell 5.1+
-#  用法:  .\tonglu.ps1 [站点] [-Mode auto|hosts|proxy|mirror|doctor|reset]
+#  用法:  .\tonglu.ps1 [站点] [-Mode auto|hosts|proxy|mirror|doctor|reset|serve|status|stop]
 #  站点:  github(默认) | hf | docker | npm | pypi | google
 #  示例:  .\tonglu.ps1            # 打通并打开 GitHub
 #         .\tonglu.ps1 doctor     # 网络体检
-#         .\tonglu.ps1 hf         # HuggingFace 走 hf-mirror
+#         .\tonglu.ps1 serve      # 常驻后台，每 10 分钟刷新 hosts（AI 接入用）
+#         .\tonglu.ps1 status     # 查后台状态 / stop 停
 # ============================================================
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string]$Site = "github",
-    [ValidateSet("auto","hosts","proxy","mirror","doctor","reset")]
+    [ValidateSet("auto","hosts","proxy","mirror","doctor","reset","serve","stop","status","serve-loop")]
     [string]$Mode = "auto",
     [switch]$NoOpen,
     [switch]$Json
@@ -89,7 +90,7 @@ $Sites = @{
 }
 $Site = $Site.ToLower()
 # 允许 .\tonglu.ps1 doctor / reset 这种单参数用法
-if (-not $Sites.ContainsKey($Site) -and @("auto","hosts","proxy","mirror","doctor","reset") -contains $Site) {
+if (-not $Sites.ContainsKey($Site) -and @("auto","hosts","proxy","mirror","doctor","reset","serve","stop","status") -contains $Site) {
     $Mode = $Site; $Site = "github"
 }
 if (-not $Sites.ContainsKey($Site)) {
@@ -115,7 +116,7 @@ function Resolve-DnsVia($name) {
         try {
             $r = Invoke-RestMethod $ep -TimeoutSec 5 -Headers @{accept="application/dns-json"}
             $ips = @($r.Answer | Where-Object { $_.type -eq 1 } | ForEach-Object { $_.data })
-            if ($ips.Count -gt 0) { return $ips }
+            if ($ips.Count -gt 0) { return ,$ips }
         } catch { }
     }
     return @()
@@ -192,6 +193,67 @@ if ($Mode -eq "doctor") {
 if ($Mode -eq "reset") {
     if (Remove-HostsBlock) { Write-Host "已清除 hosts 中通途写入的条目。" }
     else { Write-Host "hosts 无通途条目，或清除需要管理员权限。" }
+    exit 0
+}
+
+# ---------- serve：常驻后台（AI 接入用） ----------
+$TlDir     = Join-Path $env:USERPROFILE ".tonglu"
+$TlPidFile = Join-Path $TlDir "tonglu.pid"
+$TlLog     = Join-Path $TlDir "tonglu.log"
+function Get-TlPid {
+    if (Test-Path $TlPidFile) {
+        $p = 0
+        if ([int]::TryParse((Get-Content $TlPidFile -Raw), [ref]$p) -and $p -gt 0) {
+            try { Get-Process -Id $p -ErrorAction Stop | Out-Null; return $p } catch { }
+        }
+    }
+    return 0
+}
+function Invoke-TlRefresh {
+    $map = @{}
+    foreach ($h in @("github.com","codeload.github.com","raw.githubusercontent.com","api.github.com",
+                     "objects.githubusercontent.com","github.githubassets.com","huggingface.co")) {
+        $ips = Resolve-DnsVia $h
+        if ($ips.Count -gt 0) {
+            foreach ($ip in $ips) { if (Test-Port $ip 443 1500) { $map[$h] = $ip; break } }
+            if (-not $map.ContainsKey($h)) { $map[$h] = $ips[0] }
+        }
+    }
+    if ($map.Count -eq 0) {
+        Add-Content $TlLog ("{0} refresh: DoH 全部失败" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss")); return
+    }
+    Write-HostsBlock $map | Out-Null
+    ipconfig /flushdns | Out-Null
+    Add-Content $TlLog ("{0} refresh: {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"),
+        (($map.Keys | ForEach-Object { "$_->$($map[$_])" }) -join " "))
+}
+if ($Mode -eq "serve-loop") { while ($true) { Invoke-TlRefresh; Start-Sleep -Seconds 600 }; exit 0 }
+if ($Mode -eq "serve") {
+    $run = Get-TlPid
+    if ($run) { Write-Host "通途已在后台运行（pid $run）。"; exit 0 }
+    New-Item -ItemType Directory -Path $TlDir -Force | Out-Null
+    $proc = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @(
+        "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","serve-loop")
+    Set-Content -Path $TlPidFile -Value $proc.Id
+    Write-Host ("通途已启动后台（pid {0}），每 10 分钟刷新一次 hosts。日志: {1}" -f $proc.Id, $TlLog)
+    exit 0
+}
+if ($Mode -eq "status") {
+    $run = Get-TlPid
+    if ($run) {
+        $last = if (Test-Path $TlLog) { [string](Get-Content $TlLog -Tail 1) } else { "" }
+        if ($Json) { @{ running = $true; pid = $run; last = $last } | ConvertTo-Json }
+        else { Write-Host "通途: 后台运行中（pid $run）"; Write-Host "最近刷新: $last" }
+    } else {
+        if ($Json) { @{ running = $false } | ConvertTo-Json }
+        else { Write-Host "通途: 未运行。启动: .\tonglu.ps1 serve" }
+    }
+    exit 0
+}
+if ($Mode -eq "stop") {
+    $run = Get-TlPid
+    if ($run) { Stop-Process -Id $run -ErrorAction SilentlyContinue; Remove-Item $TlPidFile -ErrorAction SilentlyContinue; Write-Host "已停止后台通途。" }
+    else { Remove-Item $TlPidFile -ErrorAction SilentlyContinue; Write-Host "通途未在运行。" }
     exit 0
 }
 
