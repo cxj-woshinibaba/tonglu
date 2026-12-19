@@ -12,6 +12,7 @@
    - Windows：`.\tonglu.ps1 status`（新机器先 `irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1`）
    - macOS / Linux：`./tonglu.sh status`（新机器：`curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.sh -o /tmp/tonglu.sh`）
 2. 未运行 → 启动常驻：`.\tonglu.ps1 serve` / `./tonglu.sh serve`。之后它一直在后台，无需再管。
+   - 注意：serve 写 hosts 需要管理员权限——Windows 会弹 UAC 请用户确认；macOS/Linux 可能弹 sudo 输密码。启动前知会用户一句。
 3. 之后所有 github.com 等的下载/克隆**直接走原地址**即可；个别失败时兜底：给 URL 套前缀 `https://gh-proxy.com/`。
 4. 状态查询/停止/体检：`status`（支持 `-Json` / `--json`）、`stop`、`doctor`、`reset`。
 
@@ -20,7 +21,7 @@
 Windows（PowerShell 5.1 自带）：
 
 ```powershell
-irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1; & $env:TEMP\tonglu.ps1 serve
+irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\tonglu.ps1 serve
 ```
 
 macOS / Linux：

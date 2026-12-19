@@ -59,7 +59,7 @@
     <p style="margin-bottom:8px">复制下面<b>一条命令</b>，粘到终端 / AI 里运行即可，之后它常驻后台：</p>
     <div class="card" id="card-win">
       <h2>Windows（PowerShell）</h2>
-      <div class="cmd"><code id="c-win">irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1; &amp; $env:TEMP\tonglu.ps1 serve</code><button onclick="copy('c-win',this)">复制</button></div>
+      <div class="cmd"><code id="c-win">irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\tonglu.ps1 serve</code><button onclick="copy('c-win',this)">复制</button></div>
     </div>
     <div class="card" id="card-mac">
       <h2>macOS / Linux</h2>

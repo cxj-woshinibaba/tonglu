@@ -11,6 +11,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)][string]$Site = "github",
+    [Parameter(Position = 1)][string]$Arg2 = "",
     [ValidateSet("auto","hosts","proxy","mirror","doctor","reset","serve","stop","status","serve-loop")]
     [string]$Mode = "auto",
     [switch]$NoOpen,
@@ -46,15 +47,18 @@ function Find-FastestRoute {
 
 # ---------- 下载加速：tonglu <url> / tonglu dl <url> / tonglu clone owner/repo ----------
 $dlUrl = $null; $cloneRepo = $null
-if ($Site -match '^(?:dl\s+)?(https?://\S+)$') { $dlUrl = $Matches[1] }
+if ($Site -eq "dl" -and $Arg2)    { $dlUrl = $Arg2 }
+elseif ($Site -eq "clone" -and $Arg2) { $cloneRepo = ($Arg2 -replace '^https://github\.com/','') }
+elseif ($Site -match '^(?:dl\s+)?(https?://\S+)$') { $dlUrl = $Matches[1] }
 elseif ($Site -match '^clone\s+(?:https://github\.com/)?(\S+)$') { $cloneRepo = $Matches[1] }
 if ($dlUrl) {
     $orig = $dlUrl
     $fast = Find-FastestRoute
     if (-not $fast) { $fast = @{ name = "direct"; prefix = "" } }
     $u = if ($orig -match '^https://(gh-proxy\.com|ghfast\.top|gh-proxy\.net)/') { $orig } else { "$($fast.prefix)$orig" }
-    $out = Join-Path (Get-Location) ([regex]::Matches($orig, '/([^/]+)$') | ForEach-Object { $_.Groups[1].Value })
-    if (-not $out) { $out = Join-Path (Get-Location) "download.bin" }
+    # 文件名取 AbsolutePath 末段（自动去掉 ?token= 等 query）
+    $fname = ($orig.Split('?')[0].Split('/')[-1])
+    $out = if ($fname) { Join-Path (Get-Location) $fname } else { Join-Path (Get-Location) "download.bin" }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     Write-Host ("通途加速下载（测速选线: {0}）:`n  {1}`n  -> {2}" -f $fast.name, $u, $out)
     try { Invoke-WebRequest $u -OutFile $out -UseBasicParsing }
@@ -73,7 +77,11 @@ if ($cloneRepo) {
     $cu = "$($fast.prefix)https://github.com/$cloneRepo"
     Write-Host ("通途加速克隆（测速选线: {0}）: {1}" -f $fast.name, $cu)
     git clone $cu
-    if ($LASTEXITCODE -ne 0) { git clone "https://github.com/$cloneRepo" }
+    if ($LASTEXITCODE -ne 0) {
+        # 清掉半成品目录再直连重试
+        Remove-Item ($cloneRepo.Split('/')[-1]) -Recurse -Force -ErrorAction SilentlyContinue
+        git clone "https://github.com/$cloneRepo"
+    }
     exit $LASTEXITCODE
 }
 $ErrorActionPreference = "Stop"
@@ -85,7 +93,9 @@ $Tag      = "# TongLu"
 $Sites = @{
     "github" = @{
         hosts = @("github.com","codeload.github.com","objects.githubusercontent.com",
-                  "raw.githubusercontent.com","api.github.com","github.githubassets.com")
+                  "raw.githubusercontent.com","api.github.com","github.githubassets.com",
+                  "avatars.githubusercontent.com","user-images.githubusercontent.com",
+                  "camo.githubusercontent.com","media.githubusercontent.com")
         mirror = "https://gh-proxy.com/"   # raw/release/clone 加速前缀
         url = "https://github.com"
         desc = "GitHub 主站"
@@ -118,7 +128,7 @@ $Sites = @{
         hosts = @("www.google.com","google.com")
         mirror = ""
         url = "https://www.google.com"
-        desc = "Google"
+        desc = "Google（实验，线路不稳时走代理/镜像）"
     }
 }
 $Site = $Site.ToLower()
@@ -142,10 +152,16 @@ function Test-Port($hostName, $port = 443, $timeoutMs = 2500) {
     } catch { return $false }
 }
 
-# TLS(SNI) 级验证：443 握手 + 证书 + HTTP 响应，比纯 TCP 握手更接近真实可用
+# TLS(SNI) 真验证：优先 curl --resolve（真 SNI + 证书校验，与浏览器一致）；无 curl 退回 .NET
 function Test-IpHttps($ip, $hostName, $timeoutMs = 2500) {
-    # IP 直连时证书域名必然不匹配，探测期临时放行，用完恢复全局回调
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        $sec = [math]::Max(1, [math]::Ceiling($timeoutMs / 1000))
+        & curl.exe -s -o NUL -m $sec --ssl-no-revoke --resolve "${hostName}:443:${ip}" "https://$hostName/" 2>$null
+        return ($LASTEXITCODE -eq 0)
+    }
+    # .NET 兜底：IP 直连证书域名不匹配，临时放行回调，用完恢复
     $oldCb = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
+    $oldProto = [System.Net.ServicePointManager]::SecurityProtocol
     try {
         [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
         [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
@@ -154,7 +170,10 @@ function Test-IpHttps($ip, $hostName, $timeoutMs = 2500) {
         $req.Method = "HEAD"; $req.Timeout = $timeoutMs; $req.ReadWriteTimeout = $timeoutMs
         $resp = $req.GetResponse(); $resp.Close(); return $true
     } catch { return $false }
-    finally { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $oldCb }
+    finally {
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $oldCb
+        [System.Net.ServicePointManager]::SecurityProtocol = $oldProto
+    }
 }
 
 function Resolve-DnsVia($name) {
@@ -170,7 +189,14 @@ function Resolve-DnsVia($name) {
     return @()
 }
 
-function Test-GithubReachable { return (Test-Port "github.com") -or (Test-Port "api.github.com") }
+function Test-GithubReachable {
+    # 真 HTTPS 请求（过 TLS/证书/HTTP 全链路），不是纯 TCP
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        & curl.exe -s -o NUL -m 6 --ssl-no-revoke https://github.com/robots.txt 2>$null
+        return ($LASTEXITCODE -eq 0)
+    }
+    try { Invoke-WebRequest "https://github.com/robots.txt" -TimeoutSec 6 -UseBasicParsing | Out-Null; return $true } catch { return $false }
+}
 
 function Find-LocalProxy {
     # 常见本地代理端口：Clash / v2ray / SSR 等（有则用，没有不影响）
@@ -187,9 +213,10 @@ function Write-HostsBlock($ipsMap) {
         foreach ($h in $ipsMap.Keys) { $lines += ("{0}`t{1}" -f $ipsMap[$h], $h) }
         $lines += ("{0} TongLu end {1}" -f $Tag, $Tag)
         $old = ""
-        if (Test-Path $HostsPath) { $old = Get-Content $HostsPath -Raw }
+        if (Test-Path $HostsPath) { $old = [IO.File]::ReadAllText($HostsPath) }
         $old = ($old -split "`n" | Where-Object { $_ -notmatch [regex]::Escape($Tag) }) -join "`n"
-        Set-Content -Path $HostsPath -Value ($old + ($lines -join "`n") + "`n") -Encoding ASCII
+        # UTF-8 无 BOM：不毁 hosts 里原有的中文注释
+        [IO.File]::WriteAllText($HostsPath, ($old + ($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
         return $true
     } catch { return $false }
 }
@@ -197,8 +224,8 @@ function Write-HostsBlock($ipsMap) {
 function Remove-HostsBlock {
     if (-not (Test-Path $HostsPath)) { return }
     try {
-        $lines = Get-Content $HostsPath | Where-Object { $_ -notmatch [regex]::Escape($Tag) }
-        Set-Content -Path $HostsPath -Value ($lines -join "`n") -Encoding ASCII
+        $lines = ([IO.File]::ReadAllText($HostsPath) -split "`n") | Where-Object { $_ -notmatch [regex]::Escape($Tag) }
+        [IO.File]::WriteAllText($HostsPath, (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
         return $true
     } catch { return $false }
 }
@@ -259,24 +286,19 @@ function Get-TlPid {
 }
 function Invoke-TlRefresh {
     $map = @{}
-    foreach ($h in @("github.com","codeload.github.com","raw.githubusercontent.com","api.github.com",
-                     "objects.githubusercontent.com","github.githubassets.com","huggingface.co")) {
+    foreach ($h in $S.hosts + @("huggingface.co") | Select-Object -Unique) {
         $ips = Resolve-DnsVia $h
-        if ($ips.Count -gt 0) {
-            $tcpOk = @()
-            foreach ($ip in $ips) {
-                if (Test-Port $ip 443 1500) {
-                    $tcpOk += $ip
-                    if (Test-IpHttps $ip $h 2000) { $map[$h] = $ip; break }
-                }
-            }
-            if (-not $map.ContainsKey($h) -and $tcpOk.Count -gt 0) { $map[$h] = $tcpOk[0] }
+        foreach ($ip in $ips) {
+            # 只认真 TLS（SNI+证书），不退回坏 TCP IP
+            if (Test-IpHttps $ip $h 2000) { $map[$h] = $ip; break }
         }
     }
     if ($map.Count -eq 0) {
-        Add-Content $TlLog ("{0} refresh: DoH 全部失败" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss")); return
+        Add-Content $TlLog ("{0} refresh: DoH/TLS 全部失败" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss")); return
     }
-    Write-HostsBlock $map | Out-Null
+    if (-not (Write-HostsBlock $map)) {
+        Add-Content $TlLog ("{0} refresh: 写 hosts 失败（非管理员？）" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss")); return
+    }
     ipconfig /flushdns | Out-Null
     Add-Content $TlLog ("{0} refresh: {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"),
         (($map.Keys | ForEach-Object { "$_->$($map[$_])" }) -join " "))
@@ -286,11 +308,17 @@ if ($Mode -eq "serve") {
     $run = Get-TlPid
     if ($run) { Write-Host "通途已在后台运行（pid $run）。"; exit 0 }
     New-Item -ItemType Directory -Path $TlDir -Force | Out-Null
-    $proc = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @(
-        "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","serve-loop")
+    if (-not (Is-Admin)) {
+        # 非管理员：弹 UAC 提权重跑，避免静默写不进 hosts
+        Write-Host "当前非管理员，弹 UAC 请求提权（写 hosts 需要）…"
+        $proc = Start-Process powershell -WindowStyle Hidden -Verb RunAs -PassThru -ArgumentList @(
+            "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","serve-loop")
+    } else {
+        $proc = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @(
+            "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","serve-loop")
+    }
     Set-Content -Path $TlPidFile -Value $proc.Id
     Write-Host ("通途已启动后台（pid {0}），每 10 分钟刷新一次 hosts。日志: {1}" -f $proc.Id, $TlLog)
-    if (-not (Is-Admin)) { Write-Host "提示: 当前非管理员，写 hosts 可能失败；下载/克隆仍可用 gh-proxy 前缀加速，不影响使用。" }
     exit 0
 }
 if ($Mode -eq "status") {
@@ -307,7 +335,7 @@ if ($Mode -eq "status") {
 }
 if ($Mode -eq "stop") {
     $run = Get-TlPid
-    if ($run) { Stop-Process -Id $run -ErrorAction SilentlyContinue; Remove-Item $TlPidFile -ErrorAction SilentlyContinue; Write-Host "已停止后台通途。" }
+    if ($run) { Stop-Process -Id $run -ErrorAction SilentlyContinue; Remove-Item $TlPidFile -ErrorAction SilentlyContinue; Write-Host "已停止后台通途。（hosts 里的通途条目保留，想一并清掉运行: tonglu reset）" }
     else { Remove-Item $TlPidFile -ErrorAction SilentlyContinue; Write-Host "通途未在运行。" }
     exit 0
 }
@@ -336,22 +364,14 @@ switch ($effective) {
     "hosts" {
         $map = @{}
         foreach ($h in $S.hosts) {
-            $ips = Resolve-DnsVia $h
-            if ($ips.Count -gt 0) {
-                # 先 TCP 握手，再 TLS(SNI) 验证，选真实可用的第一个；全 TLS 不通则退回 TCP 通的
-                $tcpOk = @()
-                foreach ($ip in $ips) {
-                    if (Test-Port $ip 443 1500) {
-                        $tcpOk += $ip
-                        if (Test-IpHttps $ip $h 2000) { $map[$h] = $ip; break }
-                    }
-                }
-                if (-not $map.ContainsKey($h) -and $tcpOk.Count -gt 0) { $map[$h] = $tcpOk[0] }
+            foreach ($ip in (Resolve-DnsVia $h)) {
+                # 只认真 TLS（curl --resolve：SNI+证书+HTTP 全链路），不退回坏 TCP IP
+                if (Test-IpHttps $ip $h 2000) { $map[$h] = $ip; break }
             }
         }
         if ($map.Count -eq 0) {
             $result.mode = "mirror"
-            if (-not $Json) { Write-Host "DoH 解析失败，改用镜像。" }
+            if (-not $Json) { Write-Host "DoH/TLS 全部不通（DNS 污染或线路被断），改用镜像。" }
             Open-Browser ($S.mirror + $S.url)
         } elseif (-not (Write-HostsBlock $map)) {
             Write-Host "写 hosts 需要管理员权限（右键『以管理员身份运行』），本次退回直接打开。"
@@ -362,6 +382,9 @@ switch ($effective) {
             ipconfig /flushdns | Out-Null
             if (-not $Json) {
                 Write-Host ("[{0}] 已写入 hosts: {1}" -f $S.desc, ($map.GetEnumerator() | ForEach-Object {"$($_.Key)->$($_.Value)"}) -join " ")
+                # 写完自检再开浏览器
+                if (Test-Port "github.com" 443 2500) { Write-Host "自检: github.com 已可直连。" }
+                else { Write-Host "警告: 写入后自检未通过，浏览器若打不开请运行 doctor。" }
                 Open-Browser $S.url
             }
         }
@@ -375,8 +398,17 @@ switch ($effective) {
     }
     "mirror" {
         $result.mode = "mirror"; $result.mirror = $S.mirror
-        $u = if ($S.mirror.StartsWith("http")) { $S.mirror + $(if($Site -eq "hf"){$S.url.Substring("https://huggingface.co".Length)}else{""}) } else { $S.url }
-        if ($Site -eq "github") { $u = $S.mirror + $S.url }
+        if ($Site -eq "github") {
+            # gh-proxy 前缀只加速文件、不代理首页，别拿它开主页
+            if (-not $Json) {
+                Write-Host "[GitHub] 主站无镜像：前缀只加速文件下载。"
+                Write-Host "  下载文件: tonglu dl <URL>  或  tonglu clone owner/repo"
+                Write-Host "  浏览主站: 开本地代理后运行 tonglu github -Mode proxy"
+            }
+            $u = "https://gh-proxy.com/"
+        } else {
+            $u = if ($S.mirror) { $S.mirror + $(if($Site -eq "hf"){$S.url.Substring("https://huggingface.co".Length)}else{""}) } else { $S.url }
+        }
         if (-not $Json) { Write-Host ("[{0}] 镜像模式: {1}" -f $S.desc, $u) }
         Open-Browser $u
     }

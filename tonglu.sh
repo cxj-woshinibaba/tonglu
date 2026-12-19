@@ -22,7 +22,7 @@ case "$(uname 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) CURL_EXTRA="--ssl-no-revoke
 
 # ---------- 站点表 ----------
 site_hosts() { case "$1" in
-  github) echo "github.com codeload.github.com objects.githubusercontent.com raw.githubusercontent.com api.github.com github.githubassets.com";;
+  github) echo "github.com codeload.github.com objects.githubusercontent.com raw.githubusercontent.com api.github.com github.githubassets.com avatars.githubusercontent.com user-images.githubusercontent.com camo.githubusercontent.com media.githubusercontent.com";;
   hf)     echo "huggingface.co";;
   docker) echo "registry-1.docker.io auth.docker.io index.docker.io";;
   npm)    echo "registry.npmjs.org";;
@@ -149,7 +149,7 @@ if [ -n "$DL_URL" ]; then
   prefix=$(pick_route || true); prefix="${prefix:-}"
   u="$orig"
   case "$orig" in https://gh-proxy.com/*|https://ghfast.top/*|https://gh-proxy.net/*) ;; *) u="${prefix}$orig";; esac
-  out=$(printf '%s' "$orig" | sed -E 's|.*/([^/]+)$|\1|')
+  out=$(printf '%s' "$orig" | sed -E 's|\?.*$||; s|.*/([^/]+)$|\1|')   # 去 query 再取文件名
   [ -n "$out" ] || out="download.bin"
   echo "通途加速下载（测速选线: ${prefix:-直连}）:"
   echo "  $u"
@@ -305,6 +305,7 @@ case "$effective" in
     [ "$JSON" = "1" ] && result_json "direct" ""
     ;;
   hosts)
+    remove_hosts_block 2>/dev/null   # 先删旧块，避免重复堆叠
     mapfile_lines=""
     for h in $(site_hosts "$SITE"); do
       ips=$(resolve_dns "$h")
@@ -315,18 +316,21 @@ case "$effective" in
         if curl -s $CURL_EXTRA -o /dev/null -r 0-0 --connect-timeout 1.5 --max-time 3 \
              --resolve "$h:443:$ip" "https://$h/" >/dev/null 2>&1; then chosen="$ip"; break; fi
       done
-      [ -n "$chosen" ] || chosen=$(printf '%s\n' "$ips" | head -1)
+      # 只认真 TLS（--resolve），不退回坏 TCP IP
+      [ -n "$chosen" ] || continue
       mapfile_lines="$mapfile_lines$chosen	$h
 "
     done
     if [ -z "$mapfile_lines" ]; then
-      say "DoH 解析失败，改用镜像。"
+      say "DoH/TLS 全部不通（DNS 污染或线路被断），改用镜像。"
       open_url "$mirror$url"
       [ "$JSON" = "1" ] && result_json "mirror" "$mirror"
     elif printf '%s' "$mapfile_lines" | write_hosts_block; then
       hosts_written="true"
       flush_dns
       say "[$desc] 已写入 hosts: $(printf '%s' "$mapfile_lines" | tr '\n' ' ')"
+      curl -s $CURL_EXTRA -o /dev/null -m 5 --connect-timeout 2 "$url" >/dev/null 2>&1 \
+        && say "自检: $url 已可直连。" || say "警告: 自检未通过，打不开可试 doctor。"
       open_url "$url"
       [ "$JSON" = "1" ] && result_json "hosts" ""
     else
@@ -344,7 +348,10 @@ case "$effective" in
     [ "$JSON" = "1" ] && result_json "proxy" ""
     ;;
   mirror)
-    if [ "$SITE" = "github" ]; then murl="$mirror$url"
+    if [ "$SITE" = "github" ]; then
+      say "[GitHub] 主站无镜像：前缀只加速文件下载。"
+      say "  下载: tonglu.sh dl <URL> / clone owner/repo；浏览主站: --mode proxy"
+      murl="https://gh-proxy.com/"
     elif [ -n "$mirror" ]; then
       path="$url"; path="${path#https://}"; murl="$mirror/${path#*/}"
       [ "$SITE" = "hf" ] && murl="$mirror${url#https://huggingface.co}"
