@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  TongLu 通途 v1.2 (bash 版)  ——  国内直达 GitHub 等海外站点
+#  TongLu 通途 v1.4 (bash 版)  ——  国内直达 GitHub 等海外站点
 #  适用: macOS / Linux / Git Bash（Windows 用 tonglu.ps1）
 #  零依赖: 只需系统自带 bash + curl
 #  用法:  ./tonglu.sh [站点] [--mode auto|hosts|proxy|mirror|doctor|reset|serve|status|stop]
@@ -281,12 +281,12 @@ reachable=$(https_ok "$(site_url "$SITE")" && echo true || echo false)
 proxy_port=$(find_local_proxy || true)
 hosts_written="false"
 
-# auto 策略：通 → 直接开；不通且能写 hosts → 写 hosts；否则代理；再不行 → 镜像
+# auto 策略：直连 → 本地代理 → hosts(写完自检，失败退代理) → 镜像/说明
 effective="$MODE"
 if [ "$MODE" = "auto" ]; then
   if [ "$reachable" = "true" ];        then effective="direct"
-  elif can_write_hosts;                then effective="hosts"
   elif [ -n "$proxy_port" ];           then effective="proxy"
+  elif can_write_hosts;                then effective="hosts"
   else                                      effective="mirror"; fi
 fi
 
@@ -298,6 +298,31 @@ result_json() {
 }
 say() { [ "$JSON" = "1" ] || echo "$1"; }
 
+# ---------- 兜底：GitHub 无网页镜像（前缀只加速文件），不拿 gh-proxy 首页糊弄 ----------
+FB_URL=""
+mirror_mode() {
+  if [ "$SITE" = "github" ]; then
+    say "[GitHub] 无网页镜像，需要代理；下载用 dl/clone："
+    say "  下载文件: tonglu.sh dl <URL>   克隆: tonglu.sh clone owner/repo"
+    say "  浏览主站: 开本地代理后运行 tonglu.sh github --mode proxy"
+    FB_URL=""
+  elif [ -n "$mirror" ]; then
+    FB_URL="$mirror"
+    [ "$SITE" = "hf" ]   && FB_URL="$mirror${url#https://huggingface.co}"
+    [ "$SITE" = "pypi" ] && FB_URL="$mirror/simple"
+    say "[$desc] 镜像模式: $FB_URL"
+    open_url "$FB_URL"
+  else
+    FB_URL="$url"
+    say "[$desc] 镜像模式: $FB_URL"
+    open_url "$FB_URL"
+  fi
+}
+use_proxy_fallback() { # 本地有代理时用它兜底
+  export HTTP_PROXY="http://127.0.0.1:$proxy_port" HTTPS_PROXY="http://127.0.0.1:$proxy_port"
+  open_url "$url"
+}
+
 case "$effective" in
   direct)
     say "[$desc] 网络直达，直接打开 $url"
@@ -305,8 +330,8 @@ case "$effective" in
     [ "$JSON" = "1" ] && result_json "direct" ""
     ;;
   hosts)
-    remove_hosts_block 2>/dev/null   # 先删旧块，避免重复堆叠
     mapfile_lines=""
+    first_host=$(site_hosts "$SITE" | awk '{print $1}')
     for h in $(site_hosts "$SITE"); do
       ips=$(resolve_dns "$h")
       [ -n "$ips" ] || continue
@@ -321,18 +346,37 @@ case "$effective" in
       mapfile_lines="$mapfile_lines$chosen	$h
 "
     done
-    if [ -z "$mapfile_lines" ]; then
-      say "DoH/TLS 全部不通（DNS 污染或线路被断），改用镜像。"
-      open_url "$mirror$url"
-      [ "$JSON" = "1" ] && result_json "mirror" "$mirror"
-    elif printf '%s' "$mapfile_lines" | write_hosts_block; then
+    # 主站没解析出来 == 失败（子域名是锦上添花）
+    main_ok=0
+    if [ -n "$mapfile_lines" ] && printf '%s\n' "$mapfile_lines" | awk -v h="$first_host" '$2==h{f=1} END{exit !f}'; then main_ok=1; fi
+    if [ "$main_ok" != "1" ]; then
+      if [ -n "$proxy_port" ]; then
+        say "DoH/TLS 全部不通，改走本地代理 127.0.0.1:$proxy_port。"
+        use_proxy_fallback
+        [ "$JSON" = "1" ] && result_json "proxy" ""
+      else
+        say "DoH/TLS 全部不通（DNS 污染或线路被断），改用镜像/代理说明。"
+        mirror_mode
+        [ "$JSON" = "1" ] && result_json "mirror" "$FB_URL"
+      fi
+    elif { remove_hosts_block 2>/dev/null || true; printf '%s' "$mapfile_lines" | write_hosts_block; }; then
+      # 新表建好后再删旧块，避免先删后建失败留空洞
       hosts_written="true"
       flush_dns
       say "[$desc] 已写入 hosts: $(printf '%s' "$mapfile_lines" | tr '\n' ' ')"
-      curl -s $CURL_EXTRA -o /dev/null -m 5 --connect-timeout 2 "$url" >/dev/null 2>&1 \
-        && say "自检: $url 已可直连。" || say "警告: 自检未通过，打不开可试 doctor。"
-      open_url "$url"
-      [ "$JSON" = "1" ] && result_json "hosts" ""
+      if https_ok "$url"; then
+        say "自检: $url 已可直连。"
+        open_url "$url"
+        [ "$JSON" = "1" ] && result_json "hosts" ""
+      elif [ -n "$proxy_port" ]; then
+        say "hosts 自检未通过，改走本地代理 127.0.0.1:$proxy_port。"
+        use_proxy_fallback
+        [ "$JSON" = "1" ] && result_json "proxy" ""
+      else
+        say "警告: 自检未通过，打不开可试 doctor。"
+        open_url "$url"
+        [ "$JSON" = "1" ] && result_json "hosts" ""
+      fi
     else
       say "写 hosts 需要权限（sudo ./tonglu.sh ...），本次退回直接打开。"
       open_url "$url"
@@ -348,19 +392,8 @@ case "$effective" in
     [ "$JSON" = "1" ] && result_json "proxy" ""
     ;;
   mirror)
-    if [ "$SITE" = "github" ]; then
-      say "[GitHub] 主站无镜像：前缀只加速文件下载。"
-      say "  下载: tonglu.sh dl <URL> / clone owner/repo；浏览主站: --mode proxy"
-      murl="https://gh-proxy.com/"
-    elif [ -n "$mirror" ]; then
-      path="$url"; path="${path#https://}"; murl="$mirror/${path#*/}"
-      [ "$SITE" = "hf" ] && murl="$mirror${url#https://huggingface.co}"
-      [ "$SITE" = "npm" ] && murl="$mirror"
-      [ "$SITE" = "pypi" ] && murl="$mirror/simple"
-    else murl="$url"; fi
-    say "[$desc] 镜像模式: $murl"
-    open_url "$murl"
-    [ "$JSON" = "1" ] && result_json "mirror" "$murl"
+    mirror_mode
+    [ "$JSON" = "1" ] && result_json "mirror" "$FB_URL"
     ;;
 esac
 exit 0

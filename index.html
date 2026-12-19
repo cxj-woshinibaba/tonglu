@@ -47,10 +47,10 @@
     <a class="btn" href="https://github.com">打开 GitHub →</a>
     <p class="hint">打不开？按顺序试：</p>
     <div class="card">
-      <h2>后备通道</h2>
+      <h2>后备通道（文件镜像，非 GitHub 首页）</h2>
       <p style="margin-bottom:8px"><a class="btn btn2" href="https://cdn.jsdelivr.net/gh/cxj-woshinibaba/tonglu@main/">浏览仓库文件 →</a></p>
       <p style="margin-bottom:8px"><a class="btn btn2" href="https://gh-proxy.com/https://github.com/cxj-woshinibaba/tonglu/archive/refs/heads/main.zip">下载本仓库 ZIP →</a></p>
-      <p class="hint">还打不开 = 当前网络封得狠，换 4G/5G 再试。电脑上用下方命令。</p>
+      <p class="hint">jsDelivr 是本仓库的文件镜像（浏览/下载文件用），不是 GitHub 首页；首页要靠代理或电脑端命令。还打不开 = 当前网络封得狠，换 4G/5G 再试。</p>
     </div>
   </div>
 
@@ -59,7 +59,7 @@
     <p style="margin-bottom:8px">复制下面<b>一条命令</b>，粘到终端 / AI 里运行即可，之后它常驻后台：</p>
     <div class="card" id="card-win">
       <h2>Windows（PowerShell）</h2>
-      <div class="cmd"><code id="c-win">irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File $env:TEMP\tonglu.ps1 serve</code><button onclick="copy('c-win',this)">复制</button></div>
+      <div class="cmd"><code id="c-win">irm https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.ps1 -OutFile $env:TEMP\tonglu.ps1; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\tonglu.ps1" serve</code><button onclick="copy('c-win',this)">复制</button></div>
     </div>
     <div class="card" id="card-mac">
       <h2>macOS / Linux</h2>

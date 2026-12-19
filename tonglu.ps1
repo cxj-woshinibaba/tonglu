@@ -1,5 +1,5 @@
 ﻿# ============================================================
-#  TongLu 通途 v1.2  ——  国内直达 GitHub 等海外站点（dl/clone 自动测速选线）
+#  TongLu 通途 v1.4  ——  国内直达 GitHub 等海外站点（dl/clone 自动测速选线）
 #  零依赖：只需 Windows 自带 PowerShell 5.1+
 #  用法:  .\tonglu.ps1 [站点] [-Mode auto|hosts|proxy|mirror|doctor|reset|serve|status|stop]
 #  站点:  github(默认) | hf | docker | npm | pypi | google
@@ -152,11 +152,31 @@ function Test-Port($hostName, $port = 443, $timeoutMs = 2500) {
     } catch { return $false }
 }
 
+# curl.exe：优先 System32 自带（Schannel，--ssl-no-revoke 可用），避开 PATH 里的第三方版本
+function Get-CurlExe {
+    $sys = Join-Path $env:SystemRoot "System32\curl.exe"
+    if (Test-Path $sys) { return $sys }
+    $c = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($c) { return $c.Source }
+    return $null
+}
+
+# 真 HTTPS 探测（TLS+证书+HTTP 全链路），不是纯 TCP
+function Test-Https($hostName, $timeoutSec = 6) {
+    $curl = Get-CurlExe
+    if ($curl) {
+        & $curl -s -o NUL -m $timeoutSec --ssl-no-revoke "https://$hostName/" 2>$null
+        return ($LASTEXITCODE -eq 0)
+    }
+    try { Invoke-WebRequest "https://$hostName/" -TimeoutSec $timeoutSec -UseBasicParsing | Out-Null; return $true } catch { return $false }
+}
+
 # TLS(SNI) 真验证：优先 curl --resolve（真 SNI + 证书校验，与浏览器一致）；无 curl 退回 .NET
 function Test-IpHttps($ip, $hostName, $timeoutMs = 2500) {
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+    $curl = Get-CurlExe
+    if ($curl) {
         $sec = [math]::Max(1, [math]::Ceiling($timeoutMs / 1000))
-        & curl.exe -s -o NUL -m $sec --ssl-no-revoke --resolve "${hostName}:443:${ip}" "https://$hostName/" 2>$null
+        & $curl -s -o NUL -m $sec --ssl-no-revoke --resolve "${hostName}:443:${ip}" "https://$hostName/" 2>$null
         return ($LASTEXITCODE -eq 0)
     }
     # .NET 兜底：IP 直连证书域名不匹配，临时放行回调，用完恢复
@@ -189,14 +209,7 @@ function Resolve-DnsVia($name) {
     return @()
 }
 
-function Test-GithubReachable {
-    # 真 HTTPS 请求（过 TLS/证书/HTTP 全链路），不是纯 TCP
-    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
-        & curl.exe -s -o NUL -m 6 --ssl-no-revoke https://github.com/robots.txt 2>$null
-        return ($LASTEXITCODE -eq 0)
-    }
-    try { Invoke-WebRequest "https://github.com/robots.txt" -TimeoutSec 6 -UseBasicParsing | Out-Null; return $true } catch { return $false }
-}
+function Test-GithubReachable { return Test-Https "github.com" }
 
 function Find-LocalProxy {
     # 常见本地代理端口：Clash / v2ray / SSR 等（有则用，没有不影响）
@@ -244,10 +257,10 @@ function Is-Admin {
 # ---------- doctor：体检 ----------
 if ($Mode -eq "doctor") {
     $report = [ordered]@{
-        github  = Test-Port "github.com"
-        api     = Test-Port "api.github.com"
-        raw     = Test-Port "raw.githubusercontent.com"
-        hf      = (Test-Port "huggingface.co")
+        github  = Test-Https "github.com"
+        api     = Test-Https "api.github.com"
+        raw     = Test-Https "raw.githubusercontent.com"
+        hf      = Test-Https "huggingface.co"
         localProxy = (Find-LocalProxy)
         admin   = (Is-Admin)
         dns     = (Resolve-DnsVia "github.com")
@@ -311,8 +324,13 @@ if ($Mode -eq "serve") {
     if (-not (Is-Admin)) {
         # 非管理员：弹 UAC 提权重跑，避免静默写不进 hosts
         Write-Host "当前非管理员，弹 UAC 请求提权（写 hosts 需要）…"
-        $proc = Start-Process powershell -WindowStyle Hidden -Verb RunAs -PassThru -ArgumentList @(
-            "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","serve-loop")
+        try {
+            $proc = Start-Process powershell -WindowStyle Hidden -Verb RunAs -PassThru -ArgumentList @(
+                "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","serve-loop")
+        } catch {
+            Write-Host "已取消提权，未启动守护。（写 hosts 需要管理员权限）"
+            exit 1
+        }
     } else {
         $proc = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList @(
             "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","serve-loop")
@@ -335,9 +353,43 @@ if ($Mode -eq "status") {
 }
 if ($Mode -eq "stop") {
     $run = Get-TlPid
-    if ($run) { Stop-Process -Id $run -ErrorAction SilentlyContinue; Remove-Item $TlPidFile -ErrorAction SilentlyContinue; Write-Host "已停止后台通途。（hosts 里的通途条目保留，想一并清掉运行: tonglu reset）" }
-    else { Remove-Item $TlPidFile -ErrorAction SilentlyContinue; Write-Host "通途未在运行。" }
+    if (-not $run) { Remove-Item $TlPidFile -ErrorAction SilentlyContinue; Write-Host "通途未在运行。"; exit 0 }
+    Stop-Process -Id $run -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 800
+    $alive = $true
+    try { Get-Process -Id $run -ErrorAction Stop | Out-Null } catch { $alive = $false }
+    if ($alive) {
+        # 守护是管理员提权起的（serve 走 RunAs），普通权限杀不掉 → 提权重跑 stop
+        Write-Host "守护进程仍在（管理员提权运行），请求提权停止…"
+        try {
+            Start-Process powershell -WindowStyle Hidden -Verb RunAs -ArgumentList @(
+                "-NoProfile","-ExecutionPolicy","Bypass","-File",('"{0}"' -f $PSCommandPath),"-Mode","stop") | Out-Null
+            Start-Sleep -Seconds 3
+            try { Get-Process -Id $run -ErrorAction Stop | Out-Null } catch { $alive = $false }
+        } catch { Write-Host "UAC 被取消，守护仍在（pid $run）。" }
+    }
+    if (-not $alive) {
+        Remove-Item $TlPidFile -ErrorAction SilentlyContinue
+        Write-Host "已停止后台通途。（hosts 里的通途条目保留，想一并清掉运行: tonglu reset）"
+    } else {
+        Write-Host "警告: 进程 $run 仍在运行，pid 文件保留，可稍后再试: tonglu stop"
+    }
     exit 0
+}
+
+# ---------- 兜底：GitHub 无网页镜像（前缀只加速文件），不拿 gh-proxy 首页糊弄 ----------
+function Show-Fallback {
+    if ($Site -eq "github") {
+        if (-not $Json) {
+            Write-Host "[GitHub] 无网页镜像，需要代理；下载用 dl/clone："
+            Write-Host "  下载文件: tonglu dl <URL>   克隆: tonglu clone owner/repo"
+            Write-Host "  浏览主站: 开本地代理后运行 tonglu github -Mode proxy"
+        }
+    } else {
+        $u = if ($S.mirror) { $S.mirror + $(if($Site -eq "hf"){$S.url.Substring("https://huggingface.co".Length)}else{""}) } else { $S.url }
+        if (-not $Json) { Write-Host ("[{0}] 镜像模式: {1}" -f $S.desc, $u) }
+        Open-Browser $u
+    }
 }
 
 # ---------- 主流程 ----------
@@ -346,12 +398,12 @@ $proxyPort = Find-LocalProxy
 $result = @{ site=$Site; desc=$S.desc; url=$S.url; mode=$Mode; reachable=$reachable;
             proxy=$proxyPort; hostsWritten=$false; mirror=$null }
 
-# auto 策略：通 → 直接开浏览器；不通且是管理员 → 写 hosts；否则找代理；再不行 → 镜像
+# auto 策略：直连 → 本地代理 → hosts(写完自检，失败退代理) → 镜像/说明
 $effective = $Mode
 if ($Mode -eq "auto") {
     if ($reachable)               { $effective = "direct" }
-    elseif (Is-Admin)             { $effective = "hosts" }
     elseif ($proxyPort -gt 0)     { $effective = "proxy" }
+    elseif (Is-Admin)             { $effective = "hosts" }
     else                          { $effective = "mirror" }
 }
 
@@ -369,10 +421,20 @@ switch ($effective) {
                 if (Test-IpHttps $ip $h 2000) { $map[$h] = $ip; break }
             }
         }
-        if ($map.Count -eq 0) {
-            $result.mode = "mirror"
-            if (-not $Json) { Write-Host "DoH/TLS 全部不通（DNS 污染或线路被断），改用镜像。" }
-            Open-Browser ($S.mirror + $S.url)
+        # 主站没解析出来 == 失败（子域名是锦上添花）
+        $ok = ($map.Count -gt 0) -and $map.ContainsKey($S.hosts[0])
+        if (-not $ok) {
+            if ($proxyPort -gt 0) {
+                if (-not $Json) { Write-Host ("DoH/TLS 全部不通，改走本地代理 127.0.0.1:{0}。" -f $proxyPort) }
+                $result.mode = "proxy"
+                $env:HTTP_PROXY  = "http://127.0.0.1:$proxyPort"
+                $env:HTTPS_PROXY = "http://127.0.0.1:$proxyPort"
+                Open-Browser $S.url
+            } else {
+                $result.mode = "mirror"
+                if (-not $Json) { Write-Host "DoH/TLS 全部不通（DNS 污染或线路被断），改用镜像/代理说明。" }
+                Show-Fallback
+            }
         } elseif (-not (Write-HostsBlock $map)) {
             Write-Host "写 hosts 需要管理员权限（右键『以管理员身份运行』），本次退回直接打开。"
             $result.mode = "direct"
@@ -382,9 +444,18 @@ switch ($effective) {
             ipconfig /flushdns | Out-Null
             if (-not $Json) {
                 Write-Host ("[{0}] 已写入 hosts: {1}" -f $S.desc, ($map.GetEnumerator() | ForEach-Object {"$($_.Key)->$($_.Value)"}) -join " ")
-                # 写完自检再开浏览器
-                if (Test-Port "github.com" 443 2500) { Write-Host "自检: github.com 已可直连。" }
-                else { Write-Host "警告: 写入后自检未通过，浏览器若打不开请运行 doctor。" }
+            }
+            # 写完自检用真 HTTPS（不是 TCP）；自检失败且本地有代理 → 退代理
+            if (Test-GithubReachable) {
+                if (-not $Json) { Write-Host "自检: github.com 已可直连。" }
+                Open-Browser $S.url
+            } elseif ($proxyPort -gt 0) {
+                $env:HTTP_PROXY  = "http://127.0.0.1:$proxyPort"
+                $env:HTTPS_PROXY = "http://127.0.0.1:$proxyPort"
+                if (-not $Json) { Write-Host "hosts 自检未通过，改走本地代理 127.0.0.1:$proxyPort。" }
+                Open-Browser $S.url
+            } else {
+                if (-not $Json) { Write-Host "警告: 写入后自检未通过，浏览器若打不开请运行 doctor。" }
                 Open-Browser $S.url
             }
         }
@@ -398,19 +469,7 @@ switch ($effective) {
     }
     "mirror" {
         $result.mode = "mirror"; $result.mirror = $S.mirror
-        if ($Site -eq "github") {
-            # gh-proxy 前缀只加速文件、不代理首页，别拿它开主页
-            if (-not $Json) {
-                Write-Host "[GitHub] 主站无镜像：前缀只加速文件下载。"
-                Write-Host "  下载文件: tonglu dl <URL>  或  tonglu clone owner/repo"
-                Write-Host "  浏览主站: 开本地代理后运行 tonglu github -Mode proxy"
-            }
-            $u = "https://gh-proxy.com/"
-        } else {
-            $u = if ($S.mirror) { $S.mirror + $(if($Site -eq "hf"){$S.url.Substring("https://huggingface.co".Length)}else{""}) } else { $S.url }
-        }
-        if (-not $Json) { Write-Host ("[{0}] 镜像模式: {1}" -f $S.desc, $u) }
-        Open-Browser $u
+        Show-Fallback
     }
 }
 
