@@ -1,4 +1,4 @@
-# ============================================================
+﻿# ============================================================
 #  TongLu 通途 v1.1  ——  国内直达 GitHub 等海外站点
 #  零依赖：只需 Windows 自带 PowerShell 5.1+
 #  用法:  .\tonglu.ps1 [站点] [-Mode auto|hosts|proxy|mirror|doctor|reset|serve|status|stop]
