@@ -1,6 +1,6 @@
 # 通途 TongLu
 
-> 一个 **3 KB** 的轻量脚本：让国内的电脑小白也能像本地一样访问 GitHub、Hugging Face 等海外站点。
+> 一个 **3 KB** 的轻量脚本：让国内的电脑小白可以正常打开 GitHub、Hugging Face 等海外站点。
 > 零安装、零依赖 —— Windows 用自带的 PowerShell（`tonglu.ps1`），**macOS / Linux** 用自带的 bash（`tonglu.sh`）。
 
 国内很多网络访问 GitHub 时快时慢、甚至打不开。**通途** 帮你自动选一条能通的路：
