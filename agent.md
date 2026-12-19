@@ -28,3 +28,11 @@ macOS / Linux：
 ```bash
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/tonglu.sh -o /tmp/tonglu.sh && bash /tmp/tonglu.sh serve
 ```
+
+## 通用入口（人也行、手机也行）
+
+发给朋友这一个网址即可：**https://cxj-woshinibaba.github.io/tonglu/**
+
+- iPhone / 安卓：页面自动给「打开 GitHub」按钮；打不开就用 `https://gh-proxy.com/` 前缀。
+- 电脑：自动按系统显示对应一条命令（带复制），跑完即常驻后台。
+- 把该网址交给 AI，AI 按本文件规则自行拉起。

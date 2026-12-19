@@ -3,6 +3,14 @@
 > 一个 **3 KB** 的轻量脚本：让国内的电脑小白可以正常打开 GitHub、Hugging Face 等海外站点。
 > 零安装、零依赖 —— Windows 用自带的 PowerShell（`tonglu.ps1`），**macOS / Linux** 用自带的 bash（`tonglu.sh`）。
 
+## 通用网址（发这一个就够了）
+
+**https://cxj-woshinibaba.github.io/tonglu/**
+
+- 📱 **手机（iPhone / 安卓）**：打开即出「打开 GitHub」按钮，一点直达。
+- 💻 **电脑**：自动识别 Windows / macOS / Linux，展示对应的一条命令（带复制按钮），运行后常驻后台。
+- 🤖 **给 AI**：把这个网址（或 [agent.md](agent.md)）发给 AI，它自己会拉起并保持后台运行。
+
 国内很多网络访问 GitHub 时快时慢、甚至打不开。**通途** 帮你自动选一条能通的路：
 
 ```
@@ -112,7 +120,7 @@ Windows 10 / 11（PowerShell 5.1+，系统自带）→ `tonglu.ps1`；macOS / Li
 
 ## English
 
-A ~3 KB zero-dependency script (PowerShell `tonglu.ps1` + bash `tonglu.sh`) that makes GitHub, Hugging Face and other overseas sites accessible from mainland China: TCP probes → fresh IPs via AliDNS DoH written to `hosts` → local proxy fallback → domestic mirror fallback. Double-click `通途.bat` on Windows or run `./tonglu.sh` on macOS/Linux; `serve` keeps it resident in the background (refreshes hosts every 10 min) — one command on a fresh machine, see `agent.md`. Add `-Json` / `--json` for AI agents. MIT licensed.
+A ~3 KB zero-dependency script (PowerShell `tonglu.ps1` + bash `tonglu.sh`) that makes GitHub, Hugging Face and other overseas sites accessible from mainland China: TCP probes → fresh IPs via AliDNS DoH written to `hosts` → local proxy fallback → domestic mirror fallback. Double-click `通途.bat` on Windows or run `./tonglu.sh` on macOS/Linux; `serve` keeps it resident in the background (refreshes hosts every 10 min) — one command on a fresh machine, see `agent.md`. Add `-Json` / `--json` for AI agents. One universal URL for everyone (phone + desktop): https://cxj-woshinibaba.github.io/tonglu/ . MIT licensed.
 
 ## License
 
