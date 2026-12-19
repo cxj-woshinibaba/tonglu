@@ -13,6 +13,7 @@
   .sub{color:var(--sub);margin:6px 0 32px}
   .btn{display:inline-block;background:var(--accent);color:#fff;text-decoration:none;padding:14px 28px;border-radius:8px;font-size:18px;font-weight:600}
   .btn:active{opacity:.85}
+  .btn2{display:inline-block;background:#fff;color:var(--accent);border:1px solid var(--accent);text-decoration:none;padding:10px 20px;border-radius:8px;font-size:15px;font-weight:600}
   .hint{color:var(--sub);font-size:14px;margin-top:10px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-top:28px}
   .card h2{font-size:15px;margin-bottom:8px}
@@ -29,12 +30,16 @@
   <h1>通途 TongLu</h1>
   <p class="sub">一个网址，让国内设备连上 GitHub / Hugging Face。零安装。</p>
 
-  <!-- 手机：点一下就行 -->
+  <!-- 手机：点一下就行，打不开有后备通道 -->
   <div id="phone" class="hide">
     <a class="btn" href="https://github.com">打开 GitHub →</a>
-    <p class="hint">打不开？把地址换成加速版：<br>
-      <code>https://gh-proxy.com/https://github.com</code>（下载文件用）<br>
-      电脑上的用法见下方。</p>
+    <p class="hint">打不开？按顺序试：</p>
+    <div class="card">
+      <h2>后备通道</h2>
+      <p style="margin-bottom:8px"><a class="btn btn2" href="https://gh-proxy.com/https://github.com">快速通道（加速浏览）→</a></p>
+      <p style="margin-bottom:8px"><a class="btn btn2" href="https://gh-proxy.com/https://github.com/cxj-woshinibaba/tonglu/archive/refs/heads/main.zip">下载本仓库 ZIP →</a></p>
+      <p class="hint">还打不开 = 当前网络封得狠，换 4G/5G 再试。电脑上用下方命令。</p>
+    </div>
   </div>
 
   <!-- 电脑：按系统给一条命令 -->
