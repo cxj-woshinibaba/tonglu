@@ -1,5 +1,12 @@
 # 通途 TongLu
 
+![Pages](https://github.com/cxj-woshinibaba/tonglu/actions/workflows/pages.yml/badge.svg)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+![Release](https://img.shields.io/github/v/release/cxj-woshinibaba/tonglu)
+![Size](https://img.shields.io/badge/size-3KB%20zero--dep-green.svg)
+
+![通途社交分享卡](social-preview.png)
+
 > 一个 **3 KB** 的轻量脚本：让国内的电脑小白可以正常打开 GitHub、Hugging Face 等海外站点。
 > 零安装、零依赖 —— Windows 用自带的 PowerShell（`tonglu.ps1`），**macOS / Linux** 用自带的 bash（`tonglu.sh`）。
 
@@ -23,7 +30,7 @@ hosts 也不行    → 自动走本地代理（Clash / v2ray / Steam++ 等）
 ## 快速开始（小白版）
 
 1. 下载本仓库（[Releases](../../releases) 或点绿色按钮 **Code → Download ZIP**）
-2. **Windows**：双击 **`通途.bat`** —— 浏览器自动打开 GitHub ✅
+2. **Windows**：双击 **`通途.bat`**，或直接双击 **`通途.exe`**（同一脚本打包版，免装 PowerShell 命令行）—— 浏览器自动打开 GitHub ✅
    **macOS / Linux**：终端运行 `bash tonglu.sh` ✅
 
 > 下载慢？用镜像下载：`https://gh-proxy.com/https://github.com/cxj-woshinibaba/tonglu/archive/refs/heads/main.zip`
@@ -96,7 +103,7 @@ macOS / Linux（bash + curl）：
 
 bash 同理：`./tonglu.sh <release-url>`、`./tonglu.sh dl <url>`、`./tonglu.sh clone owner/repo`。
 
-原理：给 URL 套 `https://gh-proxy.com/` 前缀，失败自动回退直连。
+原理：**自动测速选线** —— 对 4 条线路（直连 / gh-proxy.com / ghfast.top / gh-proxy.net）各发一次 Range 探测取首字节最快者，套上前缀下载，失败自动回退直连。
 
 | 站点 | 直达域名 | 兜底镜像 |
 |---|---|---|

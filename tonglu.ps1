@@ -1,5 +1,5 @@
 ﻿# ============================================================
-#  TongLu 通途 v1.1  ——  国内直达 GitHub 等海外站点
+#  TongLu 通途 v1.2  ——  国内直达 GitHub 等海外站点（dl/clone 自动测速选线）
 #  零依赖：只需 Windows 自带 PowerShell 5.1+
 #  用法:  .\tonglu.ps1 [站点] [-Mode auto|hosts|proxy|mirror|doctor|reset|serve|status|stop]
 #  站点:  github(默认) | hf | docker | npm | pypi | google
@@ -16,20 +16,50 @@ param(
     [switch]$NoOpen,
     [switch]$Json
 )
+# ---------- 自动测速选线：多条 GitHub 加速线路，只取首字节，谁快用谁 ----------
+function Test-UrlFirstByteMs($url, $timeoutMs = 3500) {
+    try {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $req = [System.Net.HttpWebRequest]::Create($url)
+        $req.Method = "GET"; $req.Timeout = $timeoutMs; $req.ReadWriteTimeout = $timeoutMs
+        $req.AddRange(0, 0)
+        $resp = $req.GetResponse(); $resp.Close()
+        $sw.Stop(); return $sw.Elapsed.TotalMilliseconds
+    } catch { return 1e6 }
+}
+function Find-FastestRoute {
+    $probe = "raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/README.md"
+    $routes = @(
+        @{ name = "direct"; prefix = "";                          url = "https://$probe" }
+        @{ name = "gh-proxy";    prefix = "https://gh-proxy.com/";   url = "https://gh-proxy.com/https://$probe" }
+        @{ name = "ghfast";      prefix = "https://ghfast.top/";     url = "https://ghfast.top/https://$probe" }
+        @{ name = "gh-proxy.net"; prefix = "https://gh-proxy.net/";  url = "https://gh-proxy.net/https://$probe" }
+    )
+    $best = $null
+    foreach ($r in $routes) {
+        $ms = Test-UrlFirstByteMs $r.url
+        $r.ms = [math]::Round($ms)
+        if ($ms -lt 1e6 -and ($null -eq $best -or $ms -lt $best.ms)) { $best = $r }
+    }
+    return $best
+}
+
 # ---------- 下载加速：tonglu <url> / tonglu dl <url> / tonglu clone owner/repo ----------
 $dlUrl = $null; $cloneRepo = $null
 if ($Site -match '^(?:dl\s+)?(https?://\S+)$') { $dlUrl = $Matches[1] }
 elseif ($Site -match '^clone\s+(?:https://github\.com/)?(\S+)$') { $cloneRepo = $Matches[1] }
 if ($dlUrl) {
     $orig = $dlUrl
-    $u = if ($orig -match '^https://gh-proxy\.com/') { $orig } else { "https://gh-proxy.com/$orig" }
+    $fast = Find-FastestRoute
+    if (-not $fast) { $fast = @{ name = "direct"; prefix = "" } }
+    $u = if ($orig -match '^https://(gh-proxy\.com|ghfast\.top|gh-proxy\.net)/') { $orig } else { "$($fast.prefix)$orig" }
     $out = Join-Path (Get-Location) ([regex]::Matches($orig, '/([^/]+)$') | ForEach-Object { $_.Groups[1].Value })
     if (-not $out) { $out = Join-Path (Get-Location) "download.bin" }
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    Write-Host ("通途加速下载:`n  {0}`n  -> {1}" -f $u, $out)
+    Write-Host ("通途加速下载（测速选线: {0}）:`n  {1}`n  -> {2}" -f $fast.name, $u, $out)
     try { Invoke-WebRequest $u -OutFile $out -UseBasicParsing }
     catch {
-        Write-Host "gh-proxy 失败，改直连重试…"
+        Write-Host "$($fast.name) 线路失败，改直连重试…"
         $u = $orig; Invoke-WebRequest $u -OutFile $out -UseBasicParsing
     }
     $sw.Stop()
@@ -38,9 +68,12 @@ if ($dlUrl) {
     exit 0
 }
 if ($cloneRepo) {
-    $cu = "https://gh-proxy.com/https://github.com/$cloneRepo"
-    Write-Host ("通途加速克隆: {0}" -f $cu)
+    $fast = Find-FastestRoute
+    if (-not $fast) { $fast = @{ name = "direct"; prefix = "" } }
+    $cu = "$($fast.prefix)https://github.com/$cloneRepo"
+    Write-Host ("通途加速克隆（测速选线: {0}）: {1}" -f $fast.name, $cu)
     git clone $cu
+    if ($LASTEXITCODE -ne 0) { git clone "https://github.com/$cloneRepo" }
     exit $LASTEXITCODE
 }
 $ErrorActionPreference = "Stop"

@@ -63,6 +63,15 @@ resolve_dns() { # name -> stdout: 每行一个 IP（阿里 DoH，失败回退 do
   done
   return 1
 }
+pick_route() { # 测速选线: 逐个探测 gh 加速前缀，取首个通的（首字节超时 3s）
+  local probe="raw.githubusercontent.com/cxj-woshinibaba/tonglu/main/README.md" p
+  for p in "" "https://gh-proxy.com/" "https://ghfast.top/" "https://gh-proxy.net/"; do
+    if curl -s $CURL_EXTRA -o /dev/null -r 0-0 --connect-timeout 2 --max-time 3 "${p}https://$probe" >/dev/null 2>&1; then
+      printf '%s' "$p"; return 0
+    fi
+  done
+  return 1
+}
 find_local_proxy() { # -> stdout: 端口号
   local p
   for p in 7897 7890 10808 10809 1080 8118 33210; do
@@ -137,16 +146,17 @@ esac
 
 if [ -n "$DL_URL" ]; then
   orig="$DL_URL"
+  prefix=$(pick_route || true); prefix="${prefix:-}"
   u="$orig"
-  case "$orig" in "$GHPROXY"*) ;; *) u="$GHPROXY$orig";; esac
+  case "$orig" in https://gh-proxy.com/*|https://ghfast.top/*|https://gh-proxy.net/*) ;; *) u="${prefix}$orig";; esac
   out=$(printf '%s' "$orig" | sed -E 's|.*/([^/]+)$|\1|')
   [ -n "$out" ] || out="download.bin"
-  echo "通途加速下载:"
+  echo "通途加速下载（测速选线: ${prefix:-直连}）:"
   echo "  $u"
   echo "  -> $out"
   t0=$SECONDS
   if ! curl -L -f $CURL_EXTRA -o "$out" "$u" 2>/dev/null; then
-    echo "gh-proxy 失败，改直连重试…"
+    echo "$prefix 线路失败，改直连重试…"
     curl -L -f $CURL_EXTRA -o "$out" "$orig" || exit 1
   fi
   dt=$((SECONDS - t0)); [ "$dt" -lt 1 ] && dt=1
@@ -157,9 +167,10 @@ if [ -n "$DL_URL" ]; then
   exit 0
 fi
 if [ -n "$CLONE_REPO" ]; then
-  cu="${GHPROXY}https://github.com/$CLONE_REPO"
-  echo "通途加速克隆: $cu"
-  git clone "$cu"
+  prefix=$(pick_route || true); prefix="${prefix:-}"
+  cu="${prefix}https://github.com/$CLONE_REPO"
+  echo "通途加速克隆（测速选线: ${prefix:-直连}）: $cu"
+  git clone "$cu" || git clone "https://github.com/$CLONE_REPO"
   exit $?
 fi
 # 单参数 doctor/reset 用法；或站点名
